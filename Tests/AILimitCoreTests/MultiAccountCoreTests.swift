@@ -231,10 +231,10 @@ final class MultiAccountCoreTests: XCTestCase {
         let refreshB = Task { await coordinator.refresh() }
         await http.waitForRequest("session=b")
         await coordinator.rename(b.id, accountName: "Work")
-        let removing = Task { await coordinator.disconnect(a.id) }
+        let removing = Task { try await coordinator.disconnect(a.id) }
         await http.waitForCancellation("session=a")
         await http.release("session=a")
-        await removing.value; await refreshA.value
+        try await removing.value; await refreshA.value
         let during = await coordinator.current()
         XCTAssertEqual(during.providers.map(\.connectionID), [b.id])
         XCTAssertEqual(during.providers.first?.status, .loading)
@@ -256,7 +256,7 @@ final class MultiAccountCoreTests: XCTestCase {
         let coordinator = UsageCoordinator(connections: [saved], secrets: AccountSecrets([saved.id: "session=saved"]), http: http, store: snapshotStore, now: { fixedNow })
         await coordinator.refresh()
         await coordinator.replace(draft)
-        await coordinator.disconnect(draft.id)
+        try await coordinator.disconnect(draft.id)
         await coordinator.refresh(only: draft.id)
         let remaining = await coordinator.current()
         XCTAssertEqual(remaining.providers.map(\.connectionID), [saved.id])
@@ -280,7 +280,7 @@ final class MultiAccountCoreTests: XCTestCase {
         XCTAssertEqual(states[1].lastSuccess?.mostLimited?.remainingPercent, 40)
         XCTAssertEqual(try DirectCredential.decode(XCTUnwrap(secrets.load(a.id)), for: .codex).refreshToken, "rotated-a")
         XCTAssertEqual(try DirectCredential.decode(XCTUnwrap(secrets.load(b.id)), for: .codex).refreshToken, "rotated-b")
-        await coordinator.disconnect(a.id); try secrets.remove(a.id)
+        try await coordinator.disconnect(a.id); try secrets.remove(a.id)
         XCTAssertNil(try secrets.load(a.id))
         XCTAssertEqual(try DirectCredential.decode(XCTUnwrap(secrets.load(b.id)), for: .codex).accessToken, "new-b")
     }

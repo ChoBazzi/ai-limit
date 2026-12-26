@@ -19,6 +19,12 @@ final class LocalUsageRecoveryTests: XCTestCase {
     private func line(_ request: String, output: Int, complete: Bool = true) -> String {
         "{\"type\":\"assistant\",\"requestId\":\"\(request)\",\"timestamp\":\"2026-10-12T12:00:00Z\",\"message\":{\"id\":\"m\",\"model\":\"claude-sonnet-4-5\",\"stop_reason\":\(complete ? "\"end_turn\"" : "null"),\"usage\":{\"input_tokens\":10,\"output_tokens\":\(output),\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n"
     }
+    private func append(_ text: String, to file: URL) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(text.utf8))
+    }
     private func scan(_ reader: LocalUsageReader, _ root: URL) async -> LocalScanResult {
         await reader.scan(accountID: "local", provider: .claude, root: root, now: now, calendar: calendar)
     }
@@ -158,6 +164,76 @@ final class LocalUsageRecoveryTests: XCTestCase {
         XCTAssertNil(cached.message)
     }
 
+    func testGrowingFileConvergesAcrossByteBudgetsAndResumesFromEOF() async throws {
+        let root = try directory()
+        let file = root.appendingPathComponent("usage.jsonl")
+        let rows = (100...120).map { line(String($0), output: 1) }
+        try Data(rows.prefix(16).joined().utf8).write(to: file)
+        // Each pass can read four rows plus a fragment, never the growing file.
+        let reader = LocalUsageReader(scanByteLimit: rows[0].utf8.count * 4 + 13)
+        for pass in 0...5 {
+            if pass > 0 { try append(rows[15 + pass], to: file) }
+            let result = await scan(reader, root)
+            let expected = min((pass + 1) * 4, 16 + pass)
+            XCTAssertEqual(result.overviewFacts?.records.count, expected)
+            XCTAssertEqual(result.summaries.map(\.counters.total), Array(repeating: Int64(expected * 11), count: 2))
+            XCTAssertEqual(result.summaries.first?.isPartial, pass < 4)
+            XCTAssertEqual(result.message != nil, pass < 4)
+        }
+    }
+
+    func testTrailingLineCompletedByAppendClearsOnlyProvisionalPartial() async throws {
+        let root = try directory()
+        let file = root.appendingPathComponent("usage.jsonl")
+        let second = line("second", output: 5)
+        let initial = line("first", output: 1) + second.dropLast(50)
+        try Data(initial.utf8).write(to: file)
+        let reader = LocalUsageReader(scanByteLimit: initial.utf8.count)
+        for _ in 0..<2 {
+            let result = await scan(reader, root)
+            XCTAssertEqual(result.summaries.first?.counters.total, 11)
+            XCTAssertTrue(result.summaries.first?.isPartial == true)
+        }
+        try append(String(second.suffix(50)), to: file)
+        for _ in 0..<2 {
+            let result = await scan(reader, root)
+            XCTAssertEqual(result.summaries.map(\.counters.total), [26, 26])
+            XCTAssertEqual(result.overviewFacts?.records.count, 2)
+            XCTAssertFalse(result.summaries.first?.isPartial ?? true)
+            XCTAssertNil(result.message)
+        }
+        try append("not-json\n", to: file)
+        let invalid = await scan(reader, root)
+        XCTAssertTrue(invalid.summaries.first?.isPartial == true)
+        try append(line("third", output: 2), to: file)
+        let sticky = await scan(reader, root)
+        XCTAssertEqual(sticky.overviewFacts?.records.count, 3)
+        XCTAssertTrue(sticky.overviewFacts?.isPartial == true)
+        XCTAssertEqual(sticky.summaries.first?.counters.total, 26)
+    }
+
+    func testLongerInPlaceRewriteInvalidatesBothHeadAndCursorSamples() async throws {
+        let padding = String(repeating: "{}\n", count: 2000)
+        for (prefix, suffix) in [(padding, ""), ("", padding)] {
+            let root = try directory()
+            let file = root.appendingPathComponent("usage.jsonl")
+            try Data((prefix + line("old", output: 1) + suffix).utf8).write(to: file)
+            let reader = LocalUsageReader()
+            let original = await scan(reader, root)
+            XCTAssertEqual(original.summaries.first?.counters.total, 11)
+            // Overwrite through the same inode and extend it. Only one end of
+            // the previously consumed bytes changes in each case.
+            let handle = try FileHandle(forWritingTo: file)
+            let text = prefix + line("new", output: 9) + suffix + line("extra", output: 2)
+            try handle.write(contentsOf: Data(text.utf8))
+            try handle.close()
+            let result = await scan(reader, root)
+            XCTAssertEqual(result.summaries.map(\.counters.total), [31, 31])
+            XCTAssertEqual(result.overviewFacts?.records.count, 2)
+            XCTAssertNil(result.message)
+        }
+    }
+
     func testFileBudgetResumesIntoArchiveAndStartsNewTraversal() async throws {
         let root = try directory()
         let sessions = root.appendingPathComponent("sessions")
@@ -182,11 +258,10 @@ final class LocalUsageRecoveryTests: XCTestCase {
         XCTAssertFalse(complete.summaries.first?.isPartial ?? true)
         XCTAssertNil(complete.message)
 
-        // A completed traversal must restart so later appends are still observed.
-        try codexLine("latest", total: 10001, hour: 14).write(to: latest, options: .atomic)
-        let pending = await reader.scan(accountID: "local", provider: .codex, root: root, now: now)
-        XCTAssertEqual(pending.summaries.first?.counters.total, 9999)
-        XCTAssertTrue(pending.summaries.first?.isPartial == true)
+        // The two unchanged files cost no slots. The new event has no header
+        // of its own and must inherit the archived session.
+        let event = String(decoding: codexLine("latest", total: 10001, hour: 14), as: UTF8.self).split(separator: "\n")[1]
+        try append(event + "\n", to: latest)
         let updated = await reader.scan(accountID: "local", provider: .codex, root: root, now: now)
         XCTAssertEqual(updated.summaries.first?.counters.total, 10001)
         XCTAssertNil(updated.message)
@@ -206,17 +281,50 @@ final class LocalUsageRecoveryTests: XCTestCase {
         XCTAssertFalse(overview.isPartial)
 
         try Data(line("a", output: 9).utf8).write(to: root.appendingPathComponent("a.jsonl"), options: .atomic)
-        let pending = await scan(reader, root)
-        XCTAssertEqual(pending.summaries.first?.counters.total, 33)
-        XCTAssertTrue(pending.summaries.first?.isPartial == true)
-        let updated = await finish(reader, root)
+        let updated = await scan(reader, root)
         XCTAssertEqual(updated.summaries.map(\.counters.total), [41, 41])
         XCTAssertNil(updated.message)
 
         try FileManager.default.removeItem(at: root.appendingPathComponent("b.jsonl"))
-        let pruned = await finish(reader, root)
+        let pruned = await scan(reader, root)
         XCTAssertEqual(pruned.summaries.map(\.counters.total), [30, 30])
         XCTAssertNil(pruned.message)
+        XCTAssertEqual(pruned.overviewFacts?.records.count, 2)
+    }
+
+    func testCachedFilesStayInOverviewDuringAndAfterLimitedTraversals() async throws {
+        let root = try directory()
+        let reader = LocalUsageReader(scanByteLimit: 128 * 1024, scanFileLimit: 2)
+        func writeFiles(output: Int) throws {
+            for request in ["a", "b", "c", "d", "e"] {
+                try Data(line(request, output: output).utf8).write(to: root.appendingPathComponent("\(request).jsonl"), options: .atomic)
+            }
+        }
+        try writeFiles(output: 1)
+        for expected in [22, 44, 55, 55, 55, 55] {
+            let result = await scan(reader, root)
+            let overview = try XCTUnwrap(LocalUsageOverview.aggregate([try XCTUnwrap(result.overviewFacts)], now: now, calendar: calendar))
+            XCTAssertEqual(overview.periods.map(\.tokens), [Int64(expected), Int64(expected)])
+            XCTAssertEqual(overview.isPartial, expected < 55)
+            XCTAssertEqual(result.message != nil, expected < 55)
+        }
+        try writeFiles(output: 2)
+        for expected in [57, 59, 60, 60] {
+            let result = await scan(reader, root)
+            let overview = try XCTUnwrap(LocalUsageOverview.aggregate([try XCTUnwrap(result.overviewFacts)], now: now, calendar: calendar))
+            XCTAssertEqual(overview.periods.map(\.tokens), [Int64(expected), Int64(expected)])
+            XCTAssertEqual(overview.isPartial, expected < 60)
+            XCTAssertEqual(result.summaries.first?.counters.total, expected < 60 ? 55 : 60)
+            XCTAssertEqual(result.summaries.first?.isPartial, expected < 60)
+        }
+
+        // Exactly two files need reading, with three untouched cache entries.
+        for request in ["a", "b"] {
+            try append(line(request + "-extra", output: 1), to: root.appendingPathComponent("\(request).jsonl"))
+        }
+        let exact = await scan(reader, root)
+        XCTAssertEqual(exact.summaries.map(\.counters.total), [82, 82])
+        XCTAssertNil(exact.message)
     }
 
     func testFolderChangeDiscardsPendingTraversal() async throws {

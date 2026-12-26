@@ -89,6 +89,56 @@ public final class SettingsStore: Sendable {
     public func save(_ settings: ConnectionSettings) throws { try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true); let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601; try encoder.encode(settings).write(to: url, options: .atomic) }
 }
 public protocol SecretStore: Sendable { func load(_ accountID: String) throws -> String?; func save(_ secret: String, for accountID: String) throws; func remove(_ accountID: String) throws; func removeAll() throws }
+/// A Keychain call can block until the user answers a system permission prompt.
+/// Keep it off the main actor and the cooperative pool so one prompt stalls only
+/// the account that needs it.
+private let secretQueue = DispatchQueue(label: "dev.bazzi.ai-limit.secrets", qos: .utility, attributes: .concurrent)
+
+private final class SecretLoad: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<String?, any Error>?
+    private var cancelled = false
+    func begin(_ value: CheckedContinuation<String?, any Error>) -> Bool {
+        let accepted = lock.withLock { if !cancelled { continuation = value }; return !cancelled }
+        if !accepted { value.resume(throwing: CancellationError()) }
+        return accepted
+    }
+    func finish(_ result: Result<String?, any Error>) { take()?.resume(with: result) }
+    func cancel() { lock.withLock { cancelled = true }; take()?.resume(throwing: CancellationError()) }
+    private func take() -> CheckedContinuation<String?, any Error>? {
+        lock.withLock { defer { continuation = nil }; return continuation }
+    }
+}
+
+extension SecretStore {
+    /// Cancellation returns immediately; a late read has no side effects and is dropped.
+    public func loadDetached(_ accountID: String) async throws -> String? {
+        let load = SecretLoad()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard load.begin(continuation) else { return }
+                secretQueue.async { load.finish(Result { try self.load(accountID) }) }
+            }
+        } onCancel: { load.cancel() }
+    }
+    /// Not cancellable: a rotated token must be stored once its exchange succeeded.
+    func saveDetached(_ secret: String, for accountID: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            secretQueue.async { continuation.resume(with: Result { try self.save(secret, for: accountID) }) }
+        }
+    }
+}
+
+/// Supplies a value read before the collection slot was taken. Writes reach the real store.
+struct PrefetchedSecret: SecretStore {
+    let accountID: String
+    let value: String?
+    let store: any SecretStore
+    func load(_ accountID: String) throws -> String? { accountID == self.accountID ? value : try store.load(accountID) }
+    func save(_ secret: String, for accountID: String) throws { try store.save(secret, for: accountID) }
+    func remove(_ accountID: String) throws { try store.remove(accountID) }
+    func removeAll() throws { try store.removeAll() }
+}
 public struct KeychainStore: SecretStore {
     private let service: String
     public init(service: String = "dev.bazzi.ai-limit.credentials") { self.service = service }

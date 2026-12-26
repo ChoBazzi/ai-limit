@@ -20,21 +20,66 @@ public actor LocalUsageReader {
         var cacheWriteLong: Int64? = nil
         var invalidPricing = false
     }
-    struct Cached: Sendable {
-        let identity: String; let size: Int; let modified: Date
+    private struct FileStamp: Equatable {
+        let identity: String?
+        let size: Int
+        let modified: Date
+
+        init(_ values: URLResourceValues) {
+            identity = values.fileResourceIdentifier.map { String(describing: $0) }
+            size = values.fileSize ?? 0
+            modified = values.contentModificationDate ?? .distantPast
+        }
+
+        func grew(from old: FileStamp) -> Bool {
+            identity != nil && identity == old.identity && size > old.size
+        }
+    }
+
+    // Retain at most two non-overlapping 1 KiB samples of the consumed prefix.
+    // A growing file can also be an in-place rewrite, even with the same inode.
+    private struct PrefixSamples {
+        private static let width = 1024
+        private var head = Data()
+        private var tail = Data()
+
+        mutating func consume(_ chunk: Data) {
+            let added = min(Self.width - head.count, chunk.count)
+            if added > 0 { head.append(chunk.prefix(added)) }
+            let rest = chunk.dropFirst(added)
+            guard !rest.isEmpty else { return }
+            let end = rest.suffix(Self.width)
+            let excess = tail.count + end.count - Self.width
+            if excess > 0 { tail.removeFirst(excess) }
+            tail.append(end)
+        }
+
+        func matches(_ handle: FileHandle, offset: UInt64) throws -> Bool {
+            if head.isEmpty { return true }
+            guard try handle.read(upToCount: head.count) == head else { return false }
+            if tail.isEmpty { return true }
+            try handle.seek(toOffset: offset - UInt64(tail.count))
+            return try handle.read(upToCount: tail.count) == tail
+        }
+    }
+
+    private struct Cached: Sendable {
+        var stamp: FileStamp
+        var samples = PrefixSamples()
         var records: [Record] = []
         var partial = false
         var partialAt: Date?
         var offset: UInt64 = 0
         var buffer = Data()
         var discardingLine = false
-        var finished = false
+        var finished: Bool { offset == UInt64(stamp.size) }
         var session: String? = nil
         var parentSession: String? = nil
     }
     private final class Traversal {
         var rootIndex = 0
         var enumerator: FileManager.DirectoryEnumerator?
+        var pending: URL?
         var visited: Set<URL> = []
         var denied = false
         var partial = false
@@ -74,12 +119,11 @@ public actor LocalUsageReader {
         let traversal = account.traversal ?? Traversal()
         account.traversal = traversal
         let started = ContinuousClock.now
-        var budget = scanByteLimit; var count = 0; var partial = false; var records: [Record] = []
-        var enumerationFinished = true
+        var budget = scanByteLimit
+        var count = 0
         if !FileManager.default.isReadableFile(atPath: root.path) { traversal.denied = true }
         let roots = source == .native && provider == .codex ? [root.appendingPathComponent("sessions"), root.appendingPathComponent("archived_sessions")] : [root]
         while traversal.rootIndex < roots.count {
-            if ContinuousClock.now - started >= scanTimeLimit || count >= scanFileLimit { partial = true; enumerationFinished = false; break }
             if traversal.enumerator == nil {
                 let directory = roots[traversal.rootIndex]
                 if !FileManager.default.fileExists(atPath: directory.path) {
@@ -90,90 +134,82 @@ public actor LocalUsageReader {
                 traversal.enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileResourceIdentifierKey, .fileSizeKey, .contentModificationDateKey], options: [.skipsHiddenFiles], errorHandler: { [weak traversal] _, _ in traversal?.denied = true; return false })
                 if traversal.enumerator == nil { traversal.denied = true; traversal.rootIndex += 1; continue }
             }
-            guard let url = traversal.enumerator?.nextObject() as? URL else {
+            let pending = traversal.pending
+            traversal.pending = nil
+            guard let url = pending ?? (traversal.enumerator?.nextObject() as? URL) else {
                 traversal.enumerator = nil
                 traversal.rootIndex += 1
                 continue
             }
+            // Probe for exhaustion before pausing. Otherwise a time-limited
+            // final file costs an entire extra scan just to discover EOF.
+            if ContinuousClock.now - started >= scanTimeLimit {
+                traversal.pending = URL(fileURLWithPath: url.path)
+                break
+            }
             guard url.pathExtension == "jsonl" else { continue }
             do {
                 let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileResourceIdentifierKey, .fileSizeKey, .contentModificationDateKey]); guard values.isRegularFile == true, values.isSymbolicLink != true else { continue }
-                count += 1; traversal.visited.insert(url); let size = values.fileSize ?? 0; let modified = values.contentModificationDate ?? .distantPast; let identity = String(describing: values.fileResourceIdentifier)
-                var file = cache.removeValue(forKey: url).flatMap {
-                    $0.identity == identity && $0.size == size && $0.modified == modified ? $0 : nil
-                } ?? Cached(identity: identity, size: size, modified: modified)
-                if !file.finished && budget > 0 {
-                    let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
-                    try handle.seek(toOffset: file.offset)
-                    while file.offset < UInt64(size) {
-                        if budget <= 0 || ContinuousClock.now - started >= scanTimeLimit { break }
-                        let chunk = try handle.read(upToCount: min(65_536, budget, size - Int(file.offset))) ?? Data()
-                        guard !chunk.isEmpty else { throw UsageError.malformed }
-                        budget -= chunk.count; file.offset += UInt64(chunk.count); file.buffer.append(chunk)
-                        while let newline = file.buffer.firstIndex(of: 10) {
-                            let line = file.buffer.prefix(upTo: newline)
-                            if file.discardingLine || line.count > 8 * 1024 * 1024 { file.partial = true }
-                            else if !line.isEmpty {
-                                do {
-                                    let json = try JSON(data: Data(line))
-                                    if source == .omp, json["type"].string == "session" {
-                                        file.session = nil
-                                        guard let id = json["id"].string, !id.isEmpty, let version = try json["version"].integer(), version == 2 || version == 3 else { throw UsageError.malformed }
-                                        file.session = id
-                                        file.parentSession = json["parentSession"].string
-                                        if !json["parentSession"].isNull && (file.parentSession?.isEmpty != false) { file.partial = true }
-                                    } else if source == .native, provider == .codex, json["type"].string == "session_meta" { file.session = json["payload"]["id"].string }
-                                    do {
-                                        if let record = try source == .omp ? decodeOMP(json, provider: provider, session: file.session) : decode(json, provider: provider, session: file.session) {
-                                            file.records.append(record)
-                                        }
-                                    } catch {
-                                        let at: Date?
-                                        if source == .omp, json["timestamp"].isNull {
-                                            at = (try? json["message"]["timestamp"].integer()).map { Date(timeIntervalSince1970: Double($0) / 1000) }
-                                        } else if source == .native || json["timestamp"].string?.contains("T") == true {
-                                            at = json["timestamp"].date
-                                        } else { at = nil }
-                                        if let at { file.partialAt = min(file.partialAt ?? at, at) }
-                                        else { file.partial = true }
-                                    }
-                                } catch { file.partial = true }
-                            }
-                            file.buffer.removeSubrange(...newline)
-                            file.discardingLine = false
-                        }
-                        // Skip an oversized record through its newline, without retaining
-                        // its contents or abandoning later valid records in this file.
-                        if file.discardingLine || file.buffer.count > 8 * 1024 * 1024 {
-                            file.partial = true; file.discardingLine = true; file.buffer.removeAll(keepingCapacity: false)
-                        }
-                    }
-                    file.finished = file.offset == UInt64(size)
-                    if file.finished {
-                        if !file.buffer.isEmpty || file.discardingLine { file.partial = true }
-                        file.buffer.removeAll(keepingCapacity: false)
-                    }
-                    // Never combine a saved cursor with replaced, truncated or appended
-                    // contents. Restart on the next scan if the file changed while open.
-                    let current = try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.fileResourceIdentifierKey, .fileSizeKey, .contentModificationDateKey])
-                    guard String(describing: current.fileResourceIdentifier) == identity,
-                          current.fileSize == size, current.contentModificationDate == modified else {
-                        traversal.partial = true
-                        continue
+                let stamp = FileStamp(values)
+                if let file = cache[url], file.stamp == stamp, file.finished {
+                    traversal.visited.insert(url)
+                    continue
+                }
+                // Check the limit only after finding actual work. Save the lookahead
+                // without prefetched metadata so the next scan sees any changes.
+                guard count < scanFileLimit, budget > 0 else {
+                    traversal.pending = URL(fileURLWithPath: url.path)
+                    break
+                }
+                count += 1
+                var file = cache.removeValue(forKey: url) ?? Cached(stamp: stamp)
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                if file.stamp != stamp {
+                    if stamp.grew(from: file.stamp), try file.samples.matches(handle, offset: file.offset) {
+                        file.stamp = stamp
+                    } else {
+                        file = Cached(stamp: stamp)
                     }
                 }
+                try handle.seek(toOffset: file.offset)
+                while !file.finished && budget > 0 && ContinuousClock.now - started < scanTimeLimit {
+                    let chunk = try handle.read(upToCount: min(65_536, budget, stamp.size - Int(file.offset))) ?? Data()
+                    guard !chunk.isEmpty else { throw UsageError.malformed }
+                    budget -= chunk.count
+                    file.offset += UInt64(chunk.count)
+                    file.samples.consume(chunk)
+                    consume(chunk, into: &file, provider: provider, source: source)
+                }
+                // Growth after the snapshot belongs to the next scan. Keep the
+                // original stamp so that scan verifies and reads the append.
+                let current = FileStamp(try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.fileResourceIdentifierKey, .fileSizeKey, .contentModificationDateKey]))
+                guard current == stamp || current.grew(from: stamp) else {
+                    traversal.partial = true
+                    continue
+                }
                 cache[url] = file
+                traversal.visited.insert(url)
+            } catch let error as CocoaError where pending != nil && error.code == .fileReadNoSuchFile {
+                // The deferred file was deleted between scans.
+                continue
             } catch { traversal.denied = true }
         }
+        let enumerationFinished = traversal.rootIndex == roots.count
         if enumerationFinished {
-            cache = cache.filter { traversal.visited.contains($0.key) }
+            if cache.count != traversal.visited.count {
+                cache = cache.filter { traversal.visited.contains($0.key) }
+            }
             account.traversal = nil
         }
-        // Include earlier batches, but never records not visited in this traversal.
-        for (url, file) in cache where traversal.visited.contains(url) {
+        // Until deletion is established by a full traversal, include cached files
+        // not yet revisited. An unfinished line is provisional, not a parse error.
+        var partial = !enumerationFinished
+        var records: [Record] = []
+        for file in cache.values {
             // Cache future rows, but do not let them affect this observation.
             records.append(contentsOf: file.records.lazy.filter { $0.at <= now })
-            partial = partial || file.partial || !file.finished || file.partialAt.map { $0 <= now } == true
+            partial = partial || file.partial || !file.finished || !file.buffer.isEmpty || file.partialAt.map { $0 <= now } == true
         }
         let denied = traversal.denied
         partial = partial || denied || traversal.partial
@@ -223,6 +259,58 @@ public actor LocalUsageReader {
         return LocalScanResult(summaries: summaries, message: denied ? "기록 읽기 실패 · 권한과 폴더를 확인하세요." : partial ? "일부 기록만 확인됨 · 이전 완전한 결과가 있으면 유지합니다." : summaries.isEmpty ? "기록 없음 · 사용량 0을 의미하지 않습니다." : nil, overviewFacts: LocalOverviewFacts(provider: provider, source: source, observedAt: now, records: provider == .codex ? [] : records, isPartial: partial))
     }
     public func forget(_ accountID: String) { accounts.removeValue(forKey: accountID) }
+
+    private func consume(_ chunk: Data, into file: inout Cached, provider: ProviderID, source: LocalTokenSource) {
+        // Parse whole lines directly from the chunk; buffer only split records.
+        var remaining = chunk[...]
+        while !remaining.isEmpty {
+            let newline = remaining.firstIndex(of: 10)
+            let fragment = remaining[..<(newline ?? remaining.endIndex)]
+            if file.discardingLine || file.buffer.count + fragment.count > 8 * 1024 * 1024 {
+                file.partial = true
+                file.discardingLine = newline == nil
+                file.buffer = Data()
+            } else if newline == nil {
+                file.buffer.append(fragment)
+            } else if !file.buffer.isEmpty {
+                file.buffer.append(fragment)
+                decodeLine(file.buffer, into: &file, provider: provider, source: source)
+                file.buffer = Data()
+            } else if !fragment.isEmpty {
+                decodeLine(fragment, into: &file, provider: provider, source: source)
+            }
+            guard let newline else { break }
+            remaining = remaining[(newline + 1)...]
+        }
+    }
+
+    private func decodeLine(_ line: Data, into file: inout Cached, provider: ProviderID, source: LocalTokenSource) {
+        do {
+            let json = try JSON(data: line)
+            if source == .omp, json["type"].string == "session" {
+                file.session = nil
+                guard let id = json["id"].string, !id.isEmpty, let version = try json["version"].integer(), version == 2 || version == 3 else { throw UsageError.malformed }
+                file.session = id
+                file.parentSession = json["parentSession"].string
+                if !json["parentSession"].isNull && (file.parentSession?.isEmpty != false) { file.partial = true }
+            } else if source == .native, provider == .codex, json["type"].string == "session_meta" { file.session = json["payload"]["id"].string }
+            do {
+                if let record = try source == .omp ? decodeOMP(json, provider: provider, session: file.session) : decode(json, provider: provider, session: file.session) {
+                    file.records.append(record)
+                }
+            } catch {
+                let at: Date?
+                if source == .omp, json["timestamp"].isNull {
+                    at = (try? json["message"]["timestamp"].integer()).map { Date(timeIntervalSince1970: Double($0) / 1000) }
+                } else if source == .native || json["timestamp"].string?.contains("T") == true {
+                    at = json["timestamp"].date
+                } else { at = nil }
+                if let at { file.partialAt = min(file.partialAt ?? at, at) }
+                else { file.partial = true }
+            }
+        } catch { file.partial = true }
+    }
+
     private func decode(_ json: JSON, provider: ProviderID, session: String?) throws -> Record? {
         let usage: JSON; let key: String
         if provider == .codex {

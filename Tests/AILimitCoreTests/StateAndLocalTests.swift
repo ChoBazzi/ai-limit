@@ -50,7 +50,7 @@ final class StateAndLocalTests: XCTestCase {
         await coordinator.refresh(); let first = await coordinator.current(); XCTAssertEqual(first.providers[0].lastSuccess?.mostLimited?.remainingPercent, 75)
         await http.configure(status: 401); await coordinator.refresh(); let failed = await coordinator.current(); XCTAssertEqual(failed.providers[0].status, .needsAuthentication); XCTAssertEqual(failed.providers[0].lastSuccess?.fetchedAt, fixedNow)
         XCTAssertEqual(SnapshotReader.read(store.url)?.providers[0].lastSuccess?.mostLimited?.remainingPercent, 75); XCTAssertTrue(failed.providers[0].lastSuccess!.isStale(at: fixedNow.addingTimeInterval(960)))
-        await http.configure(status: 200, delay: .milliseconds(100)); let inFlight = Task { await coordinator.refresh() }; try await Task.sleep(for: .milliseconds(20)); await coordinator.disconnect(connection.id); await inFlight.value
+        await http.configure(status: 200, delay: .milliseconds(100)); let inFlight = Task { await coordinator.refresh() }; try await Task.sleep(for: .milliseconds(20)); try await coordinator.disconnect(connection.id); await inFlight.value
         let disconnected = await coordinator.current(); XCTAssertTrue(disconnected.providers.isEmpty); XCTAssertTrue(SnapshotReader.read(store.url)!.providers.isEmpty)
     }
     func testFailureIsolationAndReplacementClearsOldAccount() async throws {

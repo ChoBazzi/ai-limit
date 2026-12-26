@@ -35,6 +35,10 @@ public struct SnapshotStore: Sendable {
         }
         return primary ?? fallback
     }
+    /// Every copy on disk; nil marks one that exists but cannot be read.
+    fileprivate var copies: [SharedSnapshot?] {
+        [groupURL, fallbackURL].compactMap { $0 }.filter { FileManager.default.fileExists(atPath: $0.path) }.map { SnapshotReader.read($0) }
+    }
     fileprivate func writeAllCopies(_ snapshot: SharedSnapshot) throws -> Bool {
         let data = try snapshot.encoded()
         // Attempt both copies even if one fails. This is not a cross-file transaction;
@@ -49,6 +53,15 @@ public struct SnapshotStore: Sendable {
         if let failure { throw failure }
         return groupURL != nil
     }
+}
+/// Why a refresh was requested. Only an explicit request bypasses failure backoff entirely.
+public enum RefreshTrigger: Sendable {
+    /// The periodic timer.
+    case scheduled
+    /// Opening a menu, window or widget link, or waking the Mac. Retries outages, not rejected logins.
+    case activation
+    /// A refresh button or a changed connection.
+    case manual
 }
 private actor FetchSlots {
     private var active = 0
@@ -93,6 +106,11 @@ public actor UsageCoordinator {
     private var generations: [String: Int] = [:]
     private var jobs: [String: Task<Void, Never>] = [:]
     private var transitioning: Set<String> = []
+    /// Generation for which the current or next job should also query the provider.
+    private var remoteRequests: [String: Int] = [:]
+    private struct Backoff { var failures: Int; var retryAt: Date; var authentication: Bool }
+    private static let maximumBackoff: TimeInterval = 1800
+    private var backoffs: [String: Backoff] = [:]
     private var stopped = false
     private var resetting = false
     private var overviewScans: [String: (generation: Int, facts: LocalOverviewFacts)] = [:]
@@ -131,6 +149,7 @@ public actor UsageCoordinator {
         let localChanged = connections[id]?.provider != connection.provider || connections[id]?.localFolder != connection.localFolder || connections[id]?.localConsentedAt != connection.localConsentedAt || (connections[id]?.localSource ?? .native) != (connection.localSource ?? .native)
         generations[id, default: 0] += 1
         remoteCheckpoints.removeValue(forKey: id)
+        backoffs.removeValue(forKey: id)
         let generation = generations[id, default: 0]
         if localChanged { overviewScans.removeValue(forKey: id) }
         else if let previous = overviewScans[id] { overviewScans[id] = (generation, previous.facts) }
@@ -211,10 +230,13 @@ public actor UsageCoordinator {
         states[accountID]?.accountName = accountName
         persist()
     }
-    public func disconnect(_ id: String) async {
+    /// The caller has already durably removed the account. Throws when a snapshot copy
+    /// could not be cleaned; `cleanSnapshotCopies()` retries without touching accounts.
+    public func disconnect(_ id: String) async throws {
         guard !stopped, !resetting else { return }
         generations[id, default: 0] += 1
         remoteCheckpoints.removeValue(forKey: id)
+        backoffs.removeValue(forKey: id)
         let generation = generations[id, default: 0]
         transitioning.insert(id)
         defer { if generations[id] == generation { transitioning.remove(id) } }
@@ -231,7 +253,27 @@ public actor UsageCoordinator {
         jobs.removeValue(forKey: id)
         await local.forget(id)
         guard !stopped, !resetting, generations[id] == generation else { return }
-        persist()
+        // Either copy may hold this account from an earlier write failure or recovery.
+        try publishAllCopies()
+    }
+    /// Republish the current state to every copy. Never changes accounts or consent.
+    public func cleanSnapshotCopies() throws {
+        guard !stopped, !resetting else { return }
+        try publishAllCopies()
+    }
+    /// Finish a cleanup that failed or was interrupted in an earlier run. Writes only
+    /// when a copy still contains a deleted account or tokens without read consent, or
+    /// cannot be read to rule that out.
+    public func cleanStaleSnapshotCopies() throws {
+        let hasLocalConsent = connections.values.contains { $0.localConsentedAt != nil }
+        let stale = store.copies.contains { copy in
+            guard let copy else { return true }
+            return (copy.usageOverview != nil && !hasLocalConsent) || copy.providers.contains { state in
+                guard let connection = connections[state.connectionID] else { return true }
+                return connection.localConsentedAt == nil && !state.localTokens.isEmpty
+            }
+        }
+        if stale { try cleanSnapshotCopies() }
     }
     /// Stop admission before awaiting jobs, including jobs being drained by replace.
     /// Protected rotating-token exchanges finish saving before this returns.
@@ -241,6 +283,8 @@ public actor UsageCoordinator {
         for task in pending { task.cancel() }
         for task in pending { await task.value }
         jobs.removeAll()
+        // Cancelled jobs restored their state in memory only; do not leave the widget "loading".
+        if !pending.isEmpty { persist() }
     }
     /// Explicit user reset also clears an orphaned on-disk snapshot when settings
     /// could not be loaded. Initialization alone never writes or accesses secrets.
@@ -254,23 +298,47 @@ public actor UsageCoordinator {
         for task in pending { task.cancel() }
         connections.removeAll(); order.removeAll(); states.removeAll()
         overviewScans.removeAll(); usageOverview = nil
-        remoteCheckpoints.removeAll()
+        remoteCheckpoints.removeAll(); backoffs.removeAll()
         for task in pending { await task.value }
         jobs.removeAll(); transitioning.removeAll()
         for id in ids { await local.forget(id) }
         try publishAllCopies()
     }
-    public func refresh(only: String? = nil) async {
-        guard !stopped, !resetting, !Task.isCancelled else { return }
+    public func refresh(only: String? = nil, trigger: RefreshTrigger = .manual) async {
+        for task in admit(only: only, trigger: trigger) { await task.value }
+    }
+    /// Start due collections without waiting, so a stalled account cannot hold up the
+    /// next round for the others. Jobs still in flight are shared, not duplicated.
+    public func startRefresh(only: String? = nil, trigger: RefreshTrigger) {
+        _ = admit(only: only, trigger: trigger)
+    }
+    private func admit(only: String?, trigger: RefreshTrigger) -> [Task<Void, Never>] {
+        guard !stopped, !resetting, !Task.isCancelled else { return [] }
         var pending: [Task<Void, Never>] = []
         for id in orderedIDs where only == nil || only == id {
-            guard !transitioning.contains(id) else { continue }
-            guard let connection = connections[id], connection.enabled || connection.localConsentedAt != nil else { continue }
-            if let task = jobs[id] { pending.append(task); continue }
+            guard !transitioning.contains(id), let connection = connections[id] else { continue }
             let generation = generations[id, default: 0]
+            let wantsRemote = connection.enabled && connection.consentedAt != nil && !isBackingOff(id, trigger: trigger)
+            guard wantsRemote || connection.localConsentedAt != nil else { continue }
+            if wantsRemote { remoteRequests[id] = generation }
+            if let task = jobs[id] { pending.append(task); continue }
             let task = Task { await self.collect(connection, generation: generation) }; jobs[id] = task; pending.append(task)
         }
-        for task in pending { await task.value }
+        return pending
+    }
+    private func isBackingOff(_ id: String, trigger: RefreshTrigger) -> Bool {
+        guard let backoff = backoffs[id] else { return false }
+        // A clock moved backwards must not extend the wait past its maximum.
+        let remaining = backoff.retryAt.timeIntervalSince(now())
+        guard remaining > 0, remaining <= Self.maximumBackoff else { return false }
+        return switch trigger {
+        case .scheduled: true
+        case .activation: backoff.authentication
+        case .manual: false
+        }
+    }
+    private func isCurrent(_ id: String, _ generation: Int) -> Bool {
+        !Task.isCancelled && generations[id, default: 0] == generation
     }
     private func collect(_ connection: Connection, generation: Int) async {
         let id = connection.id
@@ -278,32 +346,80 @@ public actor UsageCoordinator {
             if generations[id, default: 0] == generation {
                 if Task.isCancelled { restoreRemoteIfLoading(id, generation: generation) }
                 jobs.removeValue(forKey: id)
+                remoteRequests.removeValue(forKey: id)
                 if remoteCheckpoints[id]?.generation == generation { remoteCheckpoints.removeValue(forKey: id) }
             }
         }
-        guard await slots.acquire() else { return }
-        guard !Task.isCancelled, generations[id, default: 0] == generation else { await slots.release(); return }
+        guard isCurrent(id, generation) else { return }
         var state = states[id] ?? ProviderState(provider: connection.provider, connectionID: id, accountName: connections[id]?.accountName ?? connection.accountName)
         var overviewFacts: LocalOverviewFacts?
-        if connection.enabled, connection.consentedAt != nil, (state.retryAfter ?? .distantPast) <= now() {
-            remoteCheckpoints[id] = (generation, RemoteCheckpoint(state))
-            state.status = .loading; state.lastAttemptAt = now(); states[id] = state; persist()
-            let context = FetchContext(connection: connection, secrets: secrets, http: http, process: process, now: now)
-            do { let value = try await Providers.make(connection.provider).fetch(context: context); state.lastSuccess = value; state.status = .ready; state.message = value.windows.isEmpty && value.balances.isEmpty ? "사용량 미제공" : nil; state.retryAfter = nil }
-            catch { state.message = (error as? UsageError)?.localizedDescription ?? "조회 실패"; switch error { case UsageError.authentication: state.status = .needsAuthentication; case UsageError.unavailable: state.status = .unavailable; case UsageError.rateLimited(let date): state.status = .unavailable; state.retryAfter = date; default: state.status = .failed } }
-            if !Task.isCancelled, generations[id, default: 0] == generation {
-                remoteCheckpoints[id] = (generation, RemoteCheckpoint(state))
+        let remoteFirst = remoteRequests[id] == generation
+        if remoteFirst { await collectRemote(connection, generation: generation, state: &state) }
+        if isCurrent(id, generation), let folder = connection.localFolder, connection.localConsentedAt != nil {
+            guard await slots.acquire() else { return }
+            if isCurrent(id, generation) {
+                let result = await local.scan(accountID: id, provider: connection.provider, root: folder, now: now(), source: connection.localSource ?? .native); state.localTokens = result.summaries; state.localMessage = result.message
+                overviewFacts = result.overviewFacts
             }
+            await slots.release()
         }
-        if !Task.isCancelled, generations[id, default: 0] == generation, let folder = connection.localFolder, connection.localConsentedAt != nil {
-            let result = await local.scan(accountID: id, provider: connection.provider, root: folder, now: now(), source: connection.localSource ?? .native); state.localTokens = result.summaries; state.localMessage = result.message
-            overviewFacts = result.overviewFacts
-        }
-        await slots.release()
-        guard !Task.isCancelled, generations[id, default: 0] == generation, let currentConnection = connections[id] else { return }
+        // An explicit refresh may have joined a job that had skipped the provider.
+        if !remoteFirst, remoteRequests[id] == generation { await collectRemote(connection, generation: generation, state: &state) }
+        guard isCurrent(id, generation), let currentConnection = connections[id] else { return }
         state.accountName = currentConnection.accountName
         if let overviewFacts { overviewScans[id] = (generation, overviewFacts); rebuildOverview() }
         states[id] = state; persist()
+    }
+    private func collectRemote(_ connection: Connection, generation: Int, state: inout ProviderState) async {
+        let id = connection.id
+        guard isCurrent(id, generation), (state.retryAfter ?? .distantPast) <= now() else { return }
+        remoteCheckpoints[id] = (generation, RemoteCheckpoint(state))
+        state.status = .loading; state.lastAttemptAt = now(); states[id] = state; persist()
+        do {
+            // Read the secret before taking a slot: an unanswered Keychain prompt must
+            // not occupy collection capacity shared with other accounts.
+            var store = secrets
+            if connection.directAuthentication == true || !connection.provider.isCLI {
+                store = PrefetchedSecret(accountID: id, value: try await secrets.loadDetached(id), store: secrets)
+            }
+            guard await slots.acquire() else { return }
+            var context = FetchContext(connection: connection, secrets: store, http: http, process: process, now: now)
+            context.saveRotated = { [secrets, slots] value in
+                // Runs in the uncancelled rotation task, so the slot is always taken back.
+                await slots.release()
+                let saved: Result<Void, any Error>
+                do { saved = .success(try await secrets.saveDetached(value, for: id)) } catch { saved = .failure(error) }
+                _ = await slots.acquire()
+                try saved.get()
+            }
+            let result: Result<UsageSnapshot, any Error>
+            do { result = .success(try await Providers.make(connection.provider).fetch(context: context)) }
+            catch { result = .failure(error) }
+            await slots.release()
+            let value = try result.get()
+            state.lastSuccess = value; state.status = .ready; state.message = value.windows.isEmpty && value.balances.isEmpty ? "사용량 미제공" : nil; state.retryAfter = nil
+            if isCurrent(id, generation) { backoffs.removeValue(forKey: id) }
+        } catch {
+            state.message = (error as? UsageError)?.localizedDescription ?? "조회 실패"
+            var backsOff = true
+            switch error {
+            case UsageError.authentication: state.status = .needsAuthentication
+            case UsageError.unavailable: state.status = .unavailable
+            case UsageError.rateLimited(let date): state.status = .unavailable; state.retryAfter = date; backsOff = false
+            default: state.status = .failed
+            }
+            if isCurrent(id, generation) {
+                if backsOff { recordFailure(id, authentication: state.status == .needsAuthentication) }
+                else { backoffs.removeValue(forKey: id) } // The server's own deadline applies.
+            }
+        }
+        if isCurrent(id, generation) { remoteCheckpoints[id] = (generation, RemoteCheckpoint(state)) }
+    }
+    /// 2, 4, 8, 16, then 30 minutes between automatic attempts.
+    private func recordFailure(_ id: String, authentication: Bool) {
+        let failures = min((backoffs[id]?.failures ?? 0) + 1, 5)
+        let delay = min(60 * pow(2, Double(failures)), Self.maximumBackoff)
+        backoffs[id] = Backoff(failures: failures, retryAt: now().addingTimeInterval(delay), authentication: authentication)
     }
     private func rebuildOverview() {
         let scans = overviewScans.compactMap { id, value -> LocalOverviewFacts? in

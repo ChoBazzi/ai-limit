@@ -97,11 +97,11 @@ final class UsageOverviewTests: XCTestCase {
         await coordinator.replace(a)
         let refresh = Task { await coordinator.refresh(only: a.id) }
         await transport.waitForRequest()
-        let disconnect = Task { await coordinator.disconnect(a.id) }
+        let disconnect = Task { try await coordinator.disconnect(a.id) }
         await transport.waitForCancellation()
         await transport.finish()
         await refresh.value
-        await disconnect.value
+        try await disconnect.value
         let after = await coordinator.current()
         XCTAssertEqual(after.providers.map(\.connectionID), [b.id])
         XCTAssertEqual(after.usageOverview?.periods.first?.tokens, 130)
@@ -164,13 +164,13 @@ final class UsageOverviewTests: XCTestCase {
         XCTAssertEqual(persisted.periods.first?.tokens, 260)
         let encoded = String(decoding: try snapshot.encoded(), as: UTF8.self)
         for secret in [root.path, "private-session", "private-request-id", "private-prompt-marker", "claude-sonnet-4-5"] { XCTAssertFalse(encoded.contains(secret)) }
-        await coordinator.disconnect("a")
+        try await coordinator.disconnect("a")
         let afterFirst = await coordinator.current()
         XCTAssertEqual(afterFirst.usageOverview?.periods.first?.tokens, 260)
-        await coordinator.disconnect("b")
+        try await coordinator.disconnect("b")
         let afterSecond = await coordinator.current()
         XCTAssertEqual(afterSecond.usageOverview?.periods.first?.tokens, 130)
-        await coordinator.disconnect("c")
+        try await coordinator.disconnect("c")
         let empty = await coordinator.current()
         XCTAssertNil(empty.usageOverview)
     }

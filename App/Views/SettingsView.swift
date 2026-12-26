@@ -68,6 +68,13 @@ struct SettingsView: View {
                         Button("손상된 설정 재설정", role: .destructive) { confirmReset = true }
                             .disabled(!model.canResetSettings)
                     }
+                    if model.snapshotCleanupPending {
+                        HStack(spacing: 12) {
+                            Label("삭제하거나 해제한 기록이 저장된 표시에 남아 있을 수 있습니다.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                            Button("표시 정리 다시 시도") { Task { await model.retrySnapshotCleanup() } }
+                                .disabled(model.busy || model.settingsCorrupt || model.terminating)
+                        }.font(.callout)
+                    }
                     if model.showOverview { overview }
                     else {
                         HStack {
@@ -289,16 +296,6 @@ private struct ConnectionEditor: View {
                             localDisconnectName = model.connection(id).accountName
                             confirmLocalDisconnect = true
                         }.disabled(model.busy || model.settingsCorrupt || model.terminating)
-                    }
-                    if model.localCleanupAccountID == connectionID {
-                        if model.busy {
-                            HStack { ProgressView().controlSize(.small); Text("읽기 중단 및 표시 정리 중").font(.caption) }
-                        } else {
-                            Button("표시 정리 다시 시도") {
-                                let accountID = connectionID
-                                Task { await model.disconnectLocal(accountID) }
-                            }.disabled(model.settingsCorrupt || model.terminating)
-                        }
                     }
                     Text("선택하면 기존 로컬 기록 연결을 교체합니다. 이 Mac의 기록이며 로그인한 원격 계정의 총량이 아닙니다. 웹 연결 없이도 사용할 수 있고, 원본 대화·인증정보는 저장하거나 전송하지 않습니다.").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.top, 10)

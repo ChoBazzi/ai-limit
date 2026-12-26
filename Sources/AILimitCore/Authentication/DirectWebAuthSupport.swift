@@ -1,15 +1,23 @@
 import Foundation
 
-// Unverified JWT claims are only expiry hints, never identity/authorization evidence.
+// Unverified JWT claims are hints for expiry and for detecting an accidental account
+// switch at login. They are never authorization evidence.
 enum DirectWebAuthSupport {
     static func jwtExpiry(_ token: String) -> Date? {
+        guard let seconds = try? jwtClaims(token)?["exp"].number(), seconds > 0 else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
+    static func jwtSubject(_ token: String) -> String? {
+        jwtClaims(token)?["sub"].string.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private static func jwtClaims(_ token: String) -> JSON? {
         let parts = token.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3 else { return nil }
         var base64 = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
-        guard let data = Data(base64Encoded: base64), let json = try? JSON(data: data),
-              let seconds = try? json["exp"].number(), seconds > 0 else { return nil }
-        return Date(timeIntervalSince1970: seconds)
+        return Data(base64Encoded: base64).flatMap { try? JSON(data: $0) }
     }
 
     static func token(_ json: JSON, _ key: String) throws -> String {

@@ -27,15 +27,15 @@ struct AILimitApp: App {
                     model.showingWidgetHelp = false
                     model.showingLocalSetup = false
                     model.handle(url)
-                    Task { await model.coordinator.refresh() }
+                    Task { await model.coordinator.refresh(trigger: .activation) }
                 }
                 .onAppear {
                     guard !model.showingWidgetHelp, !model.showingLocalSetup else { return }
-                    Task { await model.coordinator.refresh() }
+                    Task { await model.coordinator.refresh(trigger: .activation) }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
                     guard !model.showingWidgetHelp, !model.showingLocalSetup else { return }
-                    Task { await model.coordinator.refresh() }
+                    Task { await model.coordinator.refresh(trigger: .activation) }
                 }
         }.defaultSize(width: 1080, height: 760).windowResizability(.contentMinSize)
     }
@@ -118,7 +118,7 @@ struct MenuPanel: View {
                 Button("종료") { NSApp.terminate(nil) }.buttonStyle(.plain)
             }.padding(10)
         }.frame(width: 740).frame(maxHeight: 800)
-            .task { await model.coordinator.refresh() }
+            .task { await model.coordinator.refresh(trigger: .activation) }
     }
     private func openSettings() {
         dismiss()

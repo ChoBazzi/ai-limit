@@ -25,6 +25,53 @@ public struct DirectCredential: Codable, Sendable {
     }
 }
 
+extension DirectCredential {
+    /// Account identity as reported during sign-in. Used only to stop a login from
+    /// silently taking over a different saved account; never as authorization.
+    private var identity: [String: String] {
+        let keys: Set<String> = switch provider {
+        case .codex: ["accountID", "subject"]
+        case .claude: ["accountID", "organizationID"]
+        case .copilot: ["userID"]
+        case .antigravity: ["accountID"]
+        case .windsurf: ["user_id", "org_id"]
+        case .kiro: ["profileARN"]
+        case .perplexity: ["email"]
+        case .cursor, .grok: []
+        }
+        var result = metadata.filter { keys.contains($0.key) && !$0.value.isEmpty }
+        if provider == .cursor || provider == .grok { result["subject"] = DirectWebAuthSupport.jwtSubject(accessToken) }
+        return result
+    }
+
+    /// An identity missing on either side is unknown and does not block a login,
+    /// except for Codex, whose sign-in always binds the identities it was given.
+    public func belongsToDifferentAccount(than saved: DirectCredential) -> Bool {
+        let current = identity
+        return saved.identity.contains { key, previous in
+            guard let value = current[key] else { return provider == .codex }
+            return value != previous
+        }
+    }
+
+    public func isSameCodexAccount(as saved: DirectCredential) -> Bool {
+        guard provider == .codex, saved.provider == .codex else { return false }
+        let current = identity; let previous = saved.identity
+        let sameMember = ["accountID", "subject"].allSatisfy { current[$0] != nil && current[$0] == previous[$0] }
+        let sameRefresh = refreshToken.map { !$0.isEmpty && $0 == saved.refreshToken } ?? false
+        return sameMember || accessToken == saved.accessToken || sameRefresh
+    }
+}
+
+extension UsageSnapshot {
+    /// A connection may replace saved credentials only after real usage was observed.
+    public func requireObservedUsage() throws {
+        guard !balances.isEmpty || windows.contains(where: { $0.usedPercent != nil || $0.used != nil || $0.remaining != nil || $0.unlimited }) else {
+            throw UsageError.unavailable("로그인은 되었지만 이 계정의 사용량이 제공되지 않습니다. 권한·플랜·서비스 접근 제한을 확인하세요.")
+        }
+    }
+}
+
 public struct DirectSignInUI: Sendable {
     public let openURL: @Sendable (URL) async throws -> Void
     public let showCode: @Sendable (String, URL) async throws -> Void
@@ -126,7 +173,8 @@ struct AuthenticatedUsageProvider: UsageProvider {
             credential = try await Task {
                 let refreshed = try await DirectAuthentication.refreshed(expiring, context: context)
                 let validated = try DirectCredential.decode(refreshed.encoded(), for: id)
-                try context.secrets.save(validated.encoded(), for: context.connection.id)
+                if let save = context.saveRotated { try await save(validated.encoded()) }
+                else { try await context.secrets.saveDetached(validated.encoded(), for: context.connection.id) }
                 return validated
             }.value
             try Task.checkCancellation()
@@ -146,9 +194,7 @@ struct AuthenticatedUsageProvider: UsageProvider {
             result = try await PerplexityProvider().fetch(context: webContext)
         }
         try Task.checkCancellation()
-        guard !result.balances.isEmpty || result.windows.contains(where: { $0.usedPercent != nil || $0.used != nil || $0.remaining != nil || $0.unlimited }) else {
-            throw UsageError.unavailable("로그인은 되었지만 이 계정의 사용량이 제공되지 않습니다. 권한·플랜·서비스 접근 제한을 확인하세요.")
-        }
+        try result.requireObservedUsage()
         return result
     }
 }

@@ -114,7 +114,7 @@ final class LifecycleTests: XCTestCase {
         let next = await coordinator.current()
         XCTAssertEqual(next.providers.first?.status, .ready)
         XCTAssertEqual(next.providers.first?.lastSuccess?.mostLimited?.remainingPercent, 75)
-        await coordinator.disconnect(connection.id)
+        try await coordinator.disconnect(connection.id)
         try secrets.remove(connection.id)
         await coordinator.refresh()
         XCTAssertNil(try secrets.load(connection.id))

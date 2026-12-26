@@ -235,8 +235,8 @@ final class PerplexityWebLogin: NSObject, NSWindowDelegate, WKNavigationDelegate
             expiration = expiration.map { min($0, latestExpiration) } ?? latestExpiration
         }
         guard expiration.map({ $0 > Date() }) ?? true else { throw UsageError.authentication }
-        finish(.success(DirectCredential(provider: .perplexity, accessToken: candidate.header,
-                                         expiresAt: expiration)), id: id)
+        finish(.success(DirectCredential(provider: .perplexity, accessToken: candidate.header, expiresAt: expiration,
+                                         metadata: ["email": email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()])), id: id)
     }
 
     private func finish(_ result: Result<DirectCredential, any Error>, id: UUID) {

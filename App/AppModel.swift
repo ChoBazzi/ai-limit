@@ -37,7 +37,8 @@ final class AppModel: ObservableObject {
     @Published var editorReveal: EditorReveal?
     @Published var showingLocalSetup = false
     @Published var showingWidgetHelp = false
-    @Published private(set) var localCleanupAccountID: String?
+    /// A snapshot copy may still show a deleted account or revoked local records.
+    @Published private(set) var snapshotCleanupPending = false
     @Published private(set) var localDraftID: String?
     @Published var settingsCorrupt = false
     @Published var busy = false
@@ -74,14 +75,19 @@ final class AppModel: ObservableObject {
         selectDefaultAccount()
         loop = Task { [weak self] in
             guard let self else { return }; snapshot = await coordinator.current()
+            // Without saved, readable settings every account would look deleted.
+            if !settingsCorrupt, FileManager.default.fileExists(atPath: settingsStore.url.path) {
+                do { try await coordinator.cleanStaleSnapshotCopies() } catch { snapshotCleanupPending = true }
+            }
             while !Task.isCancelled {
-                await coordinator.refresh()
+                // Do not wait: one unanswered account must not stop the others' schedule.
+                await coordinator.startRefresh(trigger: .scheduled)
                 // Drive the clock outside MenuBarExtra's label to avoid repeated status-item layout.
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 menuDate = Date()
             }
         }
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in await self?.coordinator.refresh() } }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in await self?.coordinator.refresh(trigger: .activation) } }
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] notification in
             guard let window = notification.object as? NSWindow else { return }
             let closedWindowID = ObjectIdentifier(window)
@@ -266,16 +272,25 @@ final class AppModel: ObservableObject {
                 try checkOAuth(generation)
                 oauthUserCode = nil; oauthVerificationURL = nil
                 oauthProgress = "인증 완료 · 실제 계정 사용량 확인 중…"
-                try validateAccountBinding(credential, replacing: candidate)
+                try await validateAccountBinding(credential, replacing: candidate)
+                try checkOAuth(generation)
                 candidate.enabled = true; candidate.consentedAt = Date(); candidate.directAuthentication = true
                 candidate.credentialReference = candidate.id
                 candidate.executable = nil; candidate.codexHome = nil; candidate.claudeOrganization = nil
-                let pending = PendingCredentialStore(try credential.encoded(), for: candidate.id)
+                let issued = try credential.encoded()
+                let pending = PendingCredentialStore(issued, for: candidate.id)
                 let initial = try await Providers.make(id).fetch(context: FetchContext(connection: candidate, secrets: pending, http: http))
                 try checkOAuth(generation)
                 guard let encoded = try pending.load(candidate.id) else { throw UsageError.authentication }
-                oauthCommitting = true; oauthProgress = "검증된 연결 저장 중…"
-                try await commit(candidate, secret: encoded, initial: initial)
+                if encoded != issued {
+                    // Verification rotated the token, which can reveal a previously unknown identity.
+                    try await validateAccountBinding(DirectCredential.decode(encoded, for: id), replacing: candidate)
+                }
+                oauthProgress = "검증된 연결 저장 중…"
+                try await commit(candidate, secret: encoded, initial: initial) {
+                    try checkOAuth(generation)
+                    oauthCommitting = true
+                }
                 message = "연결 완료 · 외부 앱 없이 로그인하고 실제 사용량을 확인했습니다."
             } catch {
                 guard oauthGeneration == generation else { return }
@@ -290,35 +305,34 @@ final class AppModel: ObservableObject {
         }
     }
     // Called only during an explicitly requested login, never during migration/startup.
-    func validateAccountBinding(_ credential: DirectCredential, replacing candidate: Connection) throws {
-        guard candidate.provider == .codex else { return }
-        for account in settings.connections where account.provider == .codex && account.directAuthentication == true {
-            guard let encoded = try secrets.load(account.id) else { continue }
-            let existing = try DirectCredential.decode(encoded, for: .codex)
-            if account.id == candidate.id {
-                for key in ["accountID", "subject"] {
-                    if let previous = existing.metadata[key], !previous.isEmpty, credential.metadata[key] != previous {
-                        throw UsageError.configuration("선택한 계정과 다른 로그인입니다. 다른 계정은 ‘계정 추가’로 연결하세요. 기존 연결은 유지됩니다.")
-                    }
+    func validateAccountBinding(_ credential: DirectCredential, replacing candidate: Connection) async throws {
+        for account in settings.connections where account.provider == candidate.provider && account.directAuthentication == true {
+            let replacing = account.id == candidate.id
+            // Only Codex also rejects connecting one login twice.
+            guard replacing || account.provider == .codex, let encoded = try await secrets.loadDetached(account.id) else { continue }
+            // An unreadable record has no known identity; signing in again repairs it.
+            guard let existing = try? DirectCredential.decode(encoded, for: account.provider) else { continue }
+            if replacing {
+                if credential.belongsToDifferentAccount(than: existing) {
+                    throw UsageError.configuration("선택한 계정과 다른 로그인입니다. 다른 계정은 ‘계정 추가’로 연결하세요. 기존 연결은 유지됩니다.")
                 }
-            } else {
-                let sameWorkspace = credential.metadata["accountID"].map { !$0.isEmpty && $0 == existing.metadata["accountID"] } ?? false
-                let sameSubject = credential.metadata["subject"].map { !$0.isEmpty && $0 == existing.metadata["subject"] } ?? false
-                let sameRefresh = credential.refreshToken.map { !$0.isEmpty && $0 == existing.refreshToken } ?? false
-                if (sameWorkspace && sameSubject) || credential.accessToken == existing.accessToken || sameRefresh {
-                    throw UsageError.configuration("이미 ‘\(account.accountName)’에 연결된 계정입니다. 해당 계정을 선택해 재로그인하거나 브라우저에서 다른 계정으로 로그인하세요.")
-                }
+            } else if credential.isSameCodexAccount(as: existing) {
+                throw UsageError.configuration("이미 ‘\(account.accountName)’에 연결된 계정입니다. 해당 계정을 선택해 재로그인하거나 브라우저에서 다른 계정으로 로그인하세요.")
             }
         }
     }
-    private func commit(_ candidate: Connection, secret: String?, initial: UsageSnapshot) async throws {
+    /// `willWrite` is the last point where cancelling or quitting keeps the old connection.
+    /// Credentials and settings are then written without suspension.
+    private func commit(_ candidate: Connection, secret: String?, initial: UsageSnapshot, willWrite: () throws -> Void = {}) async throws {
+        try initial.requireObservedUsage()
         guard !terminating else { throw CancellationError() }
         let old = settings.connections.first { $0.id == candidate.id }
         let oldSnapshot = snapshot.providers.first { $0.connectionID == candidate.id }?.lastSuccess
         if var paused = old { paused.enabled = false; await coordinator.replace(paused) }
-        guard !terminating else { throw CancellationError() }
         do {
-            let previous = try secrets.load(candidate.id)
+            let previous = try await secrets.loadDetached(candidate.id)
+            guard !terminating else { throw CancellationError() }
+            try willWrite()
             if let secret { try secrets.save(secret, for: candidate.id) } else { try secrets.remove(candidate.id) }
             var updated = settings
             if let index = updated.connections.firstIndex(where: { $0.id == candidate.id }) { updated.connections[index] = candidate }
@@ -415,9 +429,16 @@ final class AppModel: ObservableObject {
             var updated = settings; updated.connections.removeAll { $0.id == accountID }
             if updated.pinnedConnectionID == accountID { updated.pinnedConnectionID = nil }
             try secrets.remove(accountID); try settingsStore.save(updated)
-            settings = updated; await coordinator.disconnect(accountID)
+            settings = updated
             if selectedConnectionID == accountID { selectDefaultAccount() }
-            message = "이 계정의 연결과 전용 Keychain을 삭제했습니다. 다른 계정은 유지됩니다. 승인 권한은 서비스 설정에서 별도로 철회하세요. 기존 CLI 로그인과 원본 로그는 유지됩니다."
+            do {
+                try await coordinator.disconnect(accountID)
+                snapshotCleanupPending = false
+                message = "이 계정의 연결과 전용 Keychain을 삭제했습니다. 다른 계정은 유지됩니다. 승인 권한은 서비스 설정에서 별도로 철회하세요. 기존 CLI 로그인과 원본 로그는 유지됩니다."
+            } catch {
+                snapshotCleanupPending = true
+                message = "계정과 전용 Keychain은 삭제했지만 저장된 사용량 표시를 모두 지우지 못했습니다. 표시 정리를 다시 시도하세요."
+            }
         } catch { message = "연결 해제 저장 실패. 이 계정의 자동 조회를 중지했습니다. 다시 시도하세요." }
     }
     func disconnectLocal(_ accountID: String) async {
@@ -439,10 +460,10 @@ final class AppModel: ObservableObject {
         let task = Task {
             do {
                 try await coordinator.revokeLocalConsent(accountID)
-                localCleanupAccountID = nil
+                snapshotCleanupPending = false
                 message = "이 계정의 로컬 읽기 동의와 표시를 해제했습니다. 원격 연결과 원본 파일은 유지됩니다."
             } catch {
-                localCleanupAccountID = accountID
+                snapshotCleanupPending = true
                 message = "로컬 읽기는 해제했지만 위젯 캐시 정리에 실패했습니다. 표시 정리를 다시 시도하세요."
             }
             snapshot = await coordinator.current()
@@ -450,6 +471,16 @@ final class AppModel: ObservableObject {
         localRevocationTask = task
         await task.value
         localRevocationTask = nil
+    }
+    /// Rewrites saved snapshots only. Accounts and folders connected meanwhile stay as they are.
+    func retrySnapshotCleanup() async {
+        guard snapshotCleanupPending, !terminating, !settingsCorrupt, !busy else { return }
+        busy = true; defer { busy = false }
+        do {
+            try await coordinator.cleanSnapshotCopies()
+            snapshotCleanupPending = false
+            message = "이전 표시를 정리했습니다. 현재 계정과 로컬 기록 연결은 바뀌지 않았습니다."
+        } catch { message = "표시 정리에 다시 실패했습니다. 디스크 공간과 폴더 권한을 확인하세요." }
     }
     func connectLocal(_ id: ProviderID, source: LocalTokenSource = .native) async {
         guard !terminating, !settingsCorrupt, !busy else { return }
@@ -463,10 +494,11 @@ final class AppModel: ObservableObject {
             var updated = settings
             if let index = updated.connections.firstIndex(where: { $0.id == candidate.id }) { updated.connections[index] = candidate }
             else { updated.connections.append(candidate) }
-            try settingsStore.save(updated); settings = updated
+            try settingsStore.save(updated); settings = updated; message = nil
             selectedConnectionID = candidate.id; accountName = candidate.accountName
             let initial = snapshot.providers.first { $0.connectionID == candidate.id }?.lastSuccess
-            await coordinator.replace(candidate, initial: initial); await coordinator.refresh(only: candidate.id)
+            await coordinator.replace(candidate, initial: initial)
+            await coordinator.startRefresh(only: candidate.id, trigger: .manual)
         } catch { message = (error as? UsageError)?.localizedDescription ?? "로컬 연결 저장 실패" }
     }
     func resetSettings() async {
@@ -484,7 +516,7 @@ final class AppModel: ObservableObject {
             let fresh = ConnectionSettings()
             try settingsStore.save(fresh)
             settings = fresh; settingsCorrupt = false
-            editorReveal = nil; localDraftID = nil; localCleanupAccountID = nil
+            editorReveal = nil; localDraftID = nil; snapshotCleanupPending = false
             selectDefaultAccount(); applyAppearance()
             message = "모든 앱 연결과 설정을 초기화했습니다. 원본 로그·CLI 로그인·서비스 승인 권한은 유지됩니다."
         } catch {
