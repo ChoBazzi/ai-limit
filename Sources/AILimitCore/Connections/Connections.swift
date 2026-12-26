@@ -42,8 +42,11 @@ public struct ConnectionSettings: Codable, Sendable {
     public var connections: [Connection] = []
     public var pinnedConnectionID: String?
     public var theme: String = "system"
+    /// Quota notifications are opt-in; older settings without these keys stay off.
+    public var alertWarnings = false
+    public var alertRecoveries = false
     public init() {}
-    private enum CodingKeys: String, CodingKey { case schemaVersion, connections, pinnedConnectionID, pinned, theme }
+    private enum CodingKeys: String, CodingKey { case schemaVersion, connections, pinnedConnectionID, pinned, theme, alertWarnings, alertRecoveries }
     private enum IdentityKeys: String, CodingKey { case id, accountName }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -59,6 +62,8 @@ public struct ConnectionSettings: Codable, Sendable {
         }
         connections = try values.decode([Connection].self, forKey: .connections)
         theme = try values.decodeIfPresent(String.self, forKey: .theme) ?? "system"
+        alertWarnings = try values.decodeIfPresent(Bool.self, forKey: .alertWarnings) ?? false
+        alertRecoveries = try values.decodeIfPresent(Bool.self, forKey: .alertRecoveries) ?? false
         pinnedConnectionID = try values.decodeIfPresent(String.self, forKey: .pinnedConnectionID)
         if version == 1, pinnedConnectionID == nil, let legacy = try values.decodeIfPresent(ProviderID.self, forKey: .pinned),
            connections.contains(where: { $0.id == legacy.rawValue && $0.provider == legacy }) { pinnedConnectionID = legacy.rawValue }
@@ -72,6 +77,8 @@ public struct ConnectionSettings: Codable, Sendable {
         try values.encode(connections, forKey: .connections)
         try values.encodeIfPresent(pinnedConnectionID, forKey: .pinnedConnectionID)
         try values.encode(theme, forKey: .theme)
+        try values.encode(alertWarnings, forKey: .alertWarnings)
+        try values.encode(alertRecoveries, forKey: .alertRecoveries)
     }
     private func validate() throws {
         var ids: Set<String> = []

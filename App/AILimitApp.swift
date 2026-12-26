@@ -26,6 +26,7 @@ struct AILimitApp: App {
                 .onOpenURL { url in
                     model.showingWidgetHelp = false
                     model.showingLocalSetup = false
+                    model.showingAppSettings = false
                     model.handle(url)
                     Task { await model.coordinator.refresh(trigger: .activation) }
                 }
@@ -114,7 +115,7 @@ struct MenuPanel: View {
             HStack {
                 Text("읽기 전용 · 1분 주기").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("위젯 안내") { model.showingLocalSetup = false; model.showingWidgetHelp = true; openSettings() }.buttonStyle(.plain)
+                Button("위젯 안내") { model.showingLocalSetup = false; model.showingAppSettings = false; model.showingWidgetHelp = true; openSettings() }.buttonStyle(.plain)
                 Button("종료") { NSApp.terminate(nil) }.buttonStyle(.plain)
             }.padding(10)
         }.frame(width: 740).frame(maxHeight: 800)

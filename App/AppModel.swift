@@ -37,6 +37,11 @@ final class AppModel: ObservableObject {
     @Published var editorReveal: EditorReveal?
     @Published var showingLocalSetup = false
     @Published var showingWidgetHelp = false
+    @Published var showingAppSettings = false
+    @Published private(set) var loginItemStatus = LoginItemStatus.off
+    @Published private(set) var alertsBlocked = false
+    @Published private(set) var updatingAlerts = false
+    @Published private(set) var appSettingsMessage: String?
     /// A snapshot copy may still show a deleted account or revoked local records.
     @Published private(set) var snapshotCleanupPending = false
     @Published private(set) var localDraftID: String?
@@ -55,6 +60,10 @@ final class AppModel: ObservableObject {
     private let settingsStore: SettingsStore
     private let secrets: any SecretStore
     private let http: any HTTPTransport
+    private let loginItem: any LoginItemControlling
+    private let notifier: any AlertDelivering
+    private let alertStore: QuotaAlertStore
+    private var alertMemory: QuotaAlertMemory?
     private var loop: Task<Void, Never>?
     @Published private(set) var terminating = false
     private weak var application: NSApplication?
@@ -65,11 +74,15 @@ final class AppModel: ObservableObject {
         Task { @MainActor in
             self?.snapshot = snapshot
             self?.publicationResult = result
+            self?.announceQuotaChanges()
             WidgetCenter.shared.reloadTimelines(ofKind: "dev.bazzi.ai-limit.usage")
         }
     })
-    init(settingsStore: SettingsStore = SettingsStore(), secrets: any SecretStore = KeychainStore(), http: any HTTPTransport = SecureHTTPTransport()) {
+    init(settingsStore: SettingsStore = SettingsStore(), secrets: any SecretStore = KeychainStore(), http: any HTTPTransport = SecureHTTPTransport(),
+         loginItem: any LoginItemControlling = SystemLoginItem(), notifier: any AlertDelivering = SystemNotifier()) {
         self.settingsStore = settingsStore; self.secrets = secrets; self.http = http
+        self.loginItem = loginItem; self.notifier = notifier
+        alertStore = QuotaAlertStore(directory: settingsStore.url.deletingLastPathComponent())
         hasSharingLocation = SnapshotReader.groupURL() != nil
         do { settings = try settingsStore.load() } catch { settingsCorrupt = true; message = "설정 파일이 손상되었습니다. 자동으로 덮어쓰지 않습니다. 재설정을 선택하세요." }
         selectDefaultAccount()
@@ -156,7 +169,7 @@ final class AppModel: ObservableObject {
     }
     func openLocalSetup() {
         guard canChangeAccount, !settingsCorrupt else { return }
-        showingWidgetHelp = false
+        showingWidgetHelp = false; showingAppSettings = false
         showingLocalSetup = true
     }
     @discardableResult
@@ -220,6 +233,64 @@ final class AppModel: ObservableObject {
     func attachApplication(_ application: NSApplication) {
         self.application = application
         applyAppearance()
+        notifier.activate()
+    }
+    /// Reads system state only; never prompts.
+    func refreshAppSettingsStatus() async {
+        loginItemStatus = loginItem.status
+        guard settings.alertWarnings || settings.alertRecoveries || alertsBlocked else { return }
+        alertsBlocked = !(await notifier.isAuthorized())
+    }
+    func setLaunchAtLogin(_ enabled: Bool) {
+        guard !terminating else { return }
+        appSettingsMessage = nil
+        do { try loginItem.setEnabled(enabled) }
+        catch {
+            // Registration also fails while the user still has to approve the item.
+            if !(enabled && loginItem.status == .needsApproval) {
+                appSettingsMessage = enabled ? "자동 실행을 켜지 못했습니다. 서명된 앱인지 확인하고 다시 시도하세요." : "자동 실행을 끄지 못했습니다. 시스템 설정의 로그인 항목에서 끄세요."
+            }
+        }
+        loginItemStatus = loginItem.status
+    }
+    func openLoginItemSettings() { loginItem.openSystemSettings() }
+    func openAlertSettings() { notifier.openSystemSettings() }
+    /// macOS permission is requested only here, when the user turns an alert on.
+    func setAlerts(warnings: Bool? = nil, recoveries: Bool? = nil) {
+        guard !terminating, !settingsCorrupt, !updatingAlerts else { return }
+        updatingAlerts = true; appSettingsMessage = nil
+        Task {
+            defer { updatingAlerts = false }
+            if warnings == true || recoveries == true {
+                alertsBlocked = !(await notifier.requestAuthorization())
+                guard !alertsBlocked, !terminating, !settingsCorrupt else { return }
+            }
+            var updated = settings
+            if let warnings { updated.alertWarnings = warnings }
+            if let recoveries { updated.alertRecoveries = recoveries }
+            do { try settingsStore.save(updated) }
+            catch { appSettingsMessage = "알림 설정을 저장하지 못했습니다."; return }
+            // Changes made while alerts were off are not news, even if an old record remains.
+            if !settings.alertWarnings, !settings.alertRecoveries { alertMemory = QuotaAlertMemory() }
+            settings = updated
+            if updated.alertWarnings || updated.alertRecoveries { announceQuotaChanges() }
+            else {
+                alertsBlocked = false; alertMemory = nil
+                try? alertStore.clear()
+            }
+        }
+    }
+    private func announceQuotaChanges() {
+        guard settings.alertWarnings || settings.alertRecoveries else { return }
+        let previous = alertMemory ?? alertStore.load()
+        var memory = previous
+        let alerts = memory.observe(snapshot.providers, accountIDs: Set(settings.connections.map(\.id)))
+        if memory != previous { try? alertStore.save(memory) } // Losing this can only repeat one alert after a restart.
+        alertMemory = memory
+        for alert in alerts {
+            guard let body = alert.body(warnings: settings.alertWarnings, recoveries: settings.alertRecoveries, at: Date()) else { continue }
+            notifier.deliver(accountID: alert.accountID, title: alert.title, body: body, link: alert.link)
+        }
     }
     private func applyAppearance() {
         guard let application else { return } // The launch callback applies the latest saved preference.
@@ -430,6 +501,7 @@ final class AppModel: ObservableObject {
             if updated.pinnedConnectionID == accountID { updated.pinnedConnectionID = nil }
             try secrets.remove(accountID); try settingsStore.save(updated)
             settings = updated
+            notifier.withdraw(accountIDs: [accountID])
             if selectedConnectionID == accountID { selectDefaultAccount() }
             do {
                 try await coordinator.disconnect(accountID)
@@ -508,6 +580,7 @@ final class AppModel: ObservableObject {
         var stage = "저장된 사용량·위젯 캐시 정리"
         do {
             try await coordinator.reset()
+            alertMemory = nil; try alertStore.clear()
             snapshot = await coordinator.current()
             guard !terminating else { message = "종료로 초기화가 중단됐습니다. 완료된 캐시 정리는 되돌리지 않습니다."; return }
             stage = "앱 전용 로그인 정보 삭제"
