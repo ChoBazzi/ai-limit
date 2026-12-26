@@ -6,7 +6,7 @@ import AILimitShared
 /// Excludes tools, taxes, negotiated discounts, batch/flex/fast and residency uplifts.
 /// Only exact first-party model IDs below are supported; no prefix/date stripping.
 enum APIPriceCatalog {
-    static let asOf = "2026-10-12"
+    static let asOf = "2026-12-27"
 
     // Rates are exact thousandths of USD per million tokens, converted to Decimal
     // once. This avoids binary floating point and reparsing prices per request.
@@ -40,24 +40,33 @@ enum APIPriceCatalog {
 
     // https://developers.openai.com/api/docs/pricing (Standard tables).
     // Short <=272,000 input tokens; long >272,000. A '-' is unsupported,
-    // never a zero-priced bucket. GPT-5.6 Sol includes the published promotion
-    // available at least through 2026-11-21; this is not a forward price forecast.
+    // never a zero-priced bucket. Cache writes use the 30-minute rate: no supported
+    // log records the pricier 12-hour TTL. Models no longer listed keep their last
+    // published rate so older records stay priced. `gpt-5.6` is a documented alias.
     // Older Codex rates and exact IDs additionally verified at:
     // https://developers.openai.com/api/docs/models/gpt-5.1-codex
     // https://developers.openai.com/api/docs/models/gpt-5.1-codex-max
     // https://developers.openai.com/api/docs/models/gpt-5.2-codex
     private static let openAI: [String: Tariff] = [
+        "gpt-6.3-astra": Tariff(Rates(8_000, 40_000, 400, 10_000), threshold: 272_000, long: Rates(16_000, 60_000, 800, 20_000)),
+        "gpt-6.2-astra": Tariff(Rates(8_000, 40_000, 400, 10_000), threshold: 272_000, long: Rates(16_000, 60_000, 800, 20_000)),
+        "gpt-6.2-sol": Tariff(Rates(2_000, 10_000, 100, 2_500), threshold: 272_000, long: Rates(4_000, 15_000, 200, 5_000)),
+        "gpt-6.2-cyber": Tariff(Rates(40_000, 200_000, 2_000, 50_000), threshold: 272_000, long: Rates(80_000, 300_000, 4_000, 100_000)),
+        "gpt-6.1-terra": Tariff(Rates(1_000, 5_000, 50, 1_250), threshold: 272_000, long: Rates(2_000, 7_500, 100, 2_500)),
+        "gpt-6-cyber": Tariff(Rates(20_000, 100_000, 2_000, 25_000), threshold: 272_000, long: Rates(40_000, 150_000, 4_000, 50_000)),
         "gpt-6-astra": Tariff(Rates(10_000, 50_000, 1_000, 12_500), threshold: 272_000, long: Rates(20_000, 75_000, 2_000, 25_000)),
         "gpt-6.1-sol": Tariff(Rates(2_000, 10_000, 100, 2_500), threshold: 272_000, long: Rates(4_000, 15_000, 200, 5_000)),
         "gpt-6-sol": Tariff(Rates(2_000, 10_000, 200, 2_500), threshold: 272_000, long: Rates(4_000, 15_000, 400, 5_000)),
         "gpt-6-luna": Tariff(Rates(100, 500, 10, 125), threshold: 272_000, long: Rates(200, 750, 20, 250)),
-        "gpt-5.6-sol": Tariff(Rates(4_000, 20_000, 400, 5_000), threshold: 272_000, long: Rates(8_000, 30_000, 800, 10_000)),
+        "gpt-5.6": Tariff(Rates(5_000, 30_000, 500, 6_250), threshold: 272_000, long: Rates(10_000, 45_000, 1_000, 12_500)),
+        "gpt-5.6-sol": Tariff(Rates(5_000, 30_000, 500, 6_250), threshold: 272_000, long: Rates(10_000, 45_000, 1_000, 12_500)),
         "gpt-5.6-terra": Tariff(Rates(2_000, 12_000, 200, 2_500), threshold: 272_000, long: Rates(4_000, 18_000, 400, 5_000)),
         "gpt-5.6-luna": Tariff(Rates(200, 1_200, 20, 250), threshold: 272_000, long: Rates(400, 1_800, 40, 500)),
         "gpt-5.6-cyber": Tariff(Rates(12_500, 75_000, 1_250, 15_625), threshold: 272_000),
         "gpt-5.5": Tariff(Rates(5_000, 30_000, 500), threshold: 272_000, long: Rates(10_000, 45_000, 1_000)),
         "gpt-5.5-pro": Tariff(Rates(30_000, 180_000, nil), threshold: 272_000, long: Rates(60_000, 270_000, nil)),
         "gpt-5.5-cyber": Tariff(Rates(12_500, 75_000, 1_250), threshold: 272_000),
+        "gpt-5.5-cyber-preview": Tariff(Rates(12_500, 75_000, 1_250), threshold: 272_000),
         "gpt-5.4": Tariff(Rates(2_500, 15_000, 250), threshold: 272_000, long: Rates(5_000, 22_500, 500)),
         "gpt-5.4-pro": Tariff(Rates(30_000, 180_000, nil), threshold: 272_000, long: Rates(60_000, 270_000, nil)),
         "gpt-5.4-mini": Tariff(Rates(750, 4_500, 75), threshold: 272_000),
@@ -86,6 +95,12 @@ enum APIPriceCatalog {
     // Pre-4.6 requests beyond 200k are unpriced: this catalogue does not infer
     // a legacy long-context beta tariff from the modern pricing table.
     private static let anthropic: [String: Tariff] = [
+        "claude-fable-5-2": Tariff(Rates(8_000, 40_000, 200, 10_000, 16_000)),
+        "claude-mythos-5-2": Tariff(Rates(8_000, 40_000, 200, 10_000, 16_000)),
+        "claude-mythos-5-1": Tariff(Rates(10_000, 50_000, 250, 12_500, 20_000)),
+        "claude-mythos-5": Tariff(Rates(10_000, 50_000, 1_000, 12_500, 20_000)),
+        "claude-opus-5-6": Tariff(Rates(4_000, 20_000, 200, 5_000, 8_000)),
+        "claude-sonnet-5-6": Tariff(Rates(2_000, 10_000, 100, 2_500, 4_000)),
         "claude-fable-5-1": Tariff(Rates(10_000, 50_000, 250, 12_500, 20_000)),
         "claude-fable-5": Tariff(Rates(10_000, 50_000, 1_000, 12_500, 20_000)),
         "claude-opus-5-5": Tariff(Rates(4_000, 20_000, 200, 5_000, 8_000)),

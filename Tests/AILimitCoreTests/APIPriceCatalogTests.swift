@@ -30,6 +30,37 @@ final class APIPriceCatalogTests: XCTestCase {
         XCTAssertEqual(APIPriceCatalog.estimate(provider: .codex, model: "gpt-6-astra", counters: usage), usd("2.8135"))
     }
 
+    /// Published 2026-12-27. One million of every bucket costs the sum of the listed rates.
+    func testCurrentModelsMatchPublishedRates() {
+        let short = TokenCounters(input: 100_000, output: 100_000, cacheRead: 100_000, cacheWrite: 10_000)
+        let long = TokenCounters(input: 1_000_000, output: 1_000_000, cacheRead: 1_000_000, cacheWrite: 1_000_000)
+        for (models, shortCost, longCost) in [
+            (["gpt-6.3-astra", "gpt-6.2-astra"], "4.94", "96.8"),
+            (["gpt-6.2-sol", "gpt-6.1-sol"], "1.235", "24.2"),
+            (["gpt-6.1-terra"], "0.6175", "12.1"),
+            (["gpt-5.6", "gpt-5.6-sol"], "3.6125", "68.5"),
+            (["gpt-6.2-cyber"], "24.7", "484"),
+            (["gpt-6-cyber"], "12.45", "244")
+        ] {
+            for model in models {
+                XCTAssertEqual(APIPriceCatalog.estimate(provider: .codex, model: model, counters: short), usd(shortCost), model)
+                XCTAssertEqual(APIPriceCatalog.estimate(provider: .codex, model: model, counters: long), usd(longCost), model)
+            }
+        }
+        for (models, cost, longWriteCost) in [
+            (["claude-fable-5-2", "claude-mythos-5-2"], "58.2", "64.2"),
+            (["claude-fable-5-1", "claude-mythos-5-1"], "72.75", "80.25"),
+            (["claude-fable-5", "claude-mythos-5"], "73.5", "81"),
+            (["claude-opus-5-6", "claude-opus-5-5"], "29.2", "32.2"),
+            (["claude-sonnet-5-6", "claude-sonnet-5-5"], "14.6", "16.1")
+        ] {
+            for model in models {
+                XCTAssertEqual(APIPriceCatalog.estimate(provider: .claude, model: model, counters: long), usd(cost), model)
+                XCTAssertEqual(APIPriceCatalog.estimate(provider: .claude, model: model, counters: long, cacheWriteLong: 1_000_000), usd(longWriteCost), model)
+            }
+        }
+    }
+
     func testClaudeCacheTTLSubsetAndDefaultBaseline() {
         let usage = TokenCounters(input: 1_000, output: 2_000, cacheRead: 3_000, cacheWrite: 4_000)
         XCTAssertEqual(APIPriceCatalog.estimate(provider: .claude, model: "claude-sonnet-4-6", counters: usage), usd("0.0489"))
