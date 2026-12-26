@@ -151,6 +151,42 @@ final class MultiAccountCoreTests: XCTestCase {
         XCTAssertNil(try settingsStore.load().pinnedConnectionID)
     }
 
+    func testLocalRevocationPreservesRemoteFailureBackoffNamesAndSibling() async throws {
+        for status in [ConnectionStatus.ready, .needsAuthentication, .unavailable, .failed, .disconnected] {
+            let root = try directory()
+            let snapshotStore = try store()
+            let a = Connection(provider: .claude, enabled: true, localFolder: root, localConsentedAt: fixedNow, consentedAt: fixedNow, id: "a", accountName: "Personal", localSource: .native)
+            let b = Connection(provider: .claude, localFolder: root, localConsentedAt: fixedNow, id: "b", accountName: "Work")
+            let observed = fixedNow.addingTimeInterval(-900)
+            let attempted = fixedNow.addingTimeInterval(-60)
+            let retry = fixedNow.addingTimeInterval(240)
+            let quota = UsageSnapshot(provider: .claude, windows: [QuotaWindow(id: "weekly", title: "Weekly", usedPercent: 40)], source: .unofficialWeb, fetchedAt: observed)
+            let tokens = [TokenSummary(scope: "localHistory", counters: TokenCounters(total: 35), observedAt: observed)]
+            let original = ProviderState(provider: .claude, status: status, lastSuccess: quota, lastAttemptAt: attempted, message: "remote-detail", retryAfter: retry, localTokens: tokens, localMessage: "local-detail", connectionID: a.id, accountName: a.accountName)
+            let sibling = ProviderState(provider: .claude, localTokens: tokens, localMessage: "sibling-detail", connectionID: b.id, accountName: b.accountName)
+            _ = try snapshotStore.write(SharedSnapshot(updatedAt: fixedNow, providers: [original, sibling]))
+            let coordinator = UsageCoordinator(connections: [a, b], secrets: AccountSecrets(), store: snapshotStore, now: { fixedNow })
+            try await coordinator.revokeLocalConsent(a.id)
+            let after = await coordinator.current()
+            XCTAssertEqual(after.providers.map(\.connectionID), ["a", "b"])
+            XCTAssertEqual(after.providers.map(\.accountName), ["Personal", "Work"])
+            let cleaned = try XCTUnwrap(after.providers.first)
+            XCTAssertEqual(cleaned.status, status)
+            XCTAssertEqual(cleaned.lastSuccess?.fetchedAt, observed)
+            XCTAssertEqual(cleaned.lastSuccess?.mostLimited?.remainingPercent, 60)
+            XCTAssertEqual(cleaned.lastAttemptAt, attempted)
+            XCTAssertEqual(cleaned.message, original.message)
+            XCTAssertEqual(cleaned.retryAfter, retry)
+            XCTAssertTrue(cleaned.localTokens.isEmpty)
+            XCTAssertNil(cleaned.localMessage)
+            XCTAssertEqual(after.providers[1].localTokens.first?.counters.total, 35)
+            XCTAssertEqual(after.providers[1].localMessage, "sibling-detail")
+            // Retry after consent is already absent must preserve the same remote state.
+            try await coordinator.revokeLocalConsent(a.id)
+            XCTAssertEqual(snapshotStore.read()?.providers.first?.retryAfter, retry)
+        }
+    }
+
     func testSameProviderQuotaAuthenticationAndBackoffAreIndependent() async throws {
         let a = cursor("account-a"); let b = cursor("account-b")
         let http = AccountHTTP(["session=a": quota(25), "session=b": quota(60)])

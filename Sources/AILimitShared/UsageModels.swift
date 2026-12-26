@@ -294,6 +294,16 @@ public enum QuotaLevel: Sendable, Equatable {
 }
 
 public enum UsageFormat {
+    public static func connectionStatusPresentation(_ status: ConnectionStatus) -> (label: String, symbol: String) {
+        switch status {
+        case .disconnected: return ("구독 한도 미연결", "link.badge.plus")
+        case .loading: return ("갱신 중", "arrow.triangle.2.circlepath")
+        case .ready: return ("연결됨", "checkmark.circle")
+        case .needsAuthentication: return ("재로그인 필요", "exclamationmark.circle.fill")
+        case .unavailable: return ("조회 불가", "exclamationmark.circle.fill")
+        case .failed: return ("조회 실패", "exclamationmark.circle.fill")
+        }
+    }
     public static func limitTitle(seconds: Int64?) -> String {
         guard let seconds, seconds > 0 else { return "한도 · 기간 미제공" }
         if seconds == 604_800 { return "주간 한도" }

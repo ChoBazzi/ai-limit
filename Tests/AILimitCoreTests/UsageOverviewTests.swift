@@ -175,6 +175,50 @@ final class UsageOverviewTests: XCTestCase {
         XCTAssertNil(empty.usageOverview)
     }
 
+    func testRevokeOverlappingAliasConsentKeepsOtherFactsAndLastRevokeRemovesOverview() async throws {
+        let root = try directory()
+        let child = root.appendingPathComponent("nested")
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        try save(header() + entry("shared"), at: child)
+        try save(header("parent") + entry("parent-only"), at: root)
+        let original = try Data(contentsOf: child.appendingPathComponent("usage.jsonl"))
+        let fixed = now
+        let store = SnapshotStore(groupURL: root.appendingPathComponent("group.json"), fallbackDirectory: root)
+        var accounts = [connection("a", root: root), connection("b", root: root), connection("c", root: child)]
+        let coordinator = UsageCoordinator(connections: accounts, store: store, now: { fixed })
+        await coordinator.refresh()
+        try await coordinator.revokeLocalConsent("a")
+        var value = await coordinator.current()
+        XCTAssertEqual(value.providers.map(\.connectionID), ["a", "b", "c"])
+        XCTAssertTrue(value.providers[0].localTokens.isEmpty)
+        XCTAssertEqual(value.usageOverview?.periods.first?.tokens, 260)
+        XCTAssertEqual(value.usageOverview?.periods.first?.estimatedUSD, Decimal(string: "0.001206"))
+        try await coordinator.revokeLocalConsent("b")
+        value = await coordinator.current()
+        XCTAssertEqual(value.usageOverview?.periods.first?.tokens, 130)
+        XCTAssertEqual(value.usageOverview?.periods.first?.estimatedUSD, Decimal(string: "0.000603"))
+        try await coordinator.revokeLocalConsent("c")
+        // An explicit refresh cannot resume reading any of the revoked sources.
+        await coordinator.refresh()
+        value = await coordinator.current()
+        XCTAssertEqual(value.providers.map(\.status), [.disconnected, .disconnected, .disconnected])
+        XCTAssertTrue(value.providers.allSatisfy { $0.localTokens.isEmpty && $0.localMessage == nil })
+        XCTAssertNil(value.usageOverview)
+        for url in [store.url, root.appendingPathComponent("snapshot-v1.json")] {
+            XCTAssertNil(SnapshotReader.read(url)?.usageOverview)
+            XCTAssertEqual(SnapshotReader.read(url)?.providers.map(\.connectionID), ["a", "b", "c"])
+        }
+        XCTAssertEqual(try Data(contentsOf: child.appendingPathComponent("usage.jsonl")), original)
+        for index in accounts.indices {
+            accounts[index].localFolder = nil; accounts[index].localConsentedAt = nil; accounts[index].localSource = nil
+        }
+        let restarted = UsageCoordinator(connections: accounts, store: store, now: { fixed })
+        await restarted.refresh()
+        let restored = await restarted.current()
+        XCTAssertNil(restored.usageOverview)
+        XCTAssertTrue(restored.providers.allSatisfy { $0.localTokens.isEmpty })
+    }
+
     func testSourceChangeAndStartupNeverReuseUnprovenancedOverview() async throws {
         let root = try directory()
         try save(header() + entry("one"), at: root)

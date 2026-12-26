@@ -29,6 +29,59 @@ final class OMPUsageTests: XCTestCase {
         await reader.scan(accountID: "local-account", provider: provider, root: root, now: now, calendar: calendar, source: source)
     }
 
+    func testFutureUsageBecomesEligibleFromUnchangedCacheForBothProviders() async throws {
+        let past = ISO8601DateFormatter().date(from: "2026-03-08T11:00:00Z")!
+        let future = past.addingTimeInterval(2 * 3600)
+        for (provider, origin) in [(ProviderID.codex, "openai-codex"), (.claude, "anthropic")] {
+            let root = try directory()
+            let baseline = entry("past", provider: origin, at: "2026-03-08T11:00:00Z", usage: "\"input\":10,\"output\":1,\"cacheRead\":0,\"cacheWrite\":0")
+            let later = entry("future", provider: origin, at: "2026-03-08T13:00:00Z", usage: "\"input\":10,\"output\":990,\"cacheRead\":0,\"cacheWrite\":0")
+            try save(header() + baseline + later, root: root)
+            let reader = LocalUsageReader()
+            for (cutoff, total, observed) in [(past.addingTimeInterval(3600), 11, past), (future, 1011, future), (future.addingTimeInterval(1), 1011, future)] {
+                let result = await reader.scan(accountID: "local", provider: provider, root: root, now: cutoff, calendar: calendar, source: .omp)
+                XCTAssertEqual(result.summaries.map(\.counters.total), [Int64(total), Int64(total), Int64(total)])
+                XCTAssertEqual(result.summaries.map(\.observedAt), [observed, observed, observed])
+                XCTAssertTrue(result.summaries.allSatisfy { !$0.isPartial })
+                XCTAssertNil(result.message)
+                let overview = try XCTUnwrap(LocalUsageOverview.aggregate([try XCTUnwrap(result.overviewFacts)], now: cutoff, calendar: calendar))
+                XCTAssertEqual(overview.periods.first?.tokens, Int64(total))
+                XCTAssertFalse(overview.isPartial)
+            }
+        }
+    }
+
+    func testFutureConflictsAndMalformedRowsWaitForTheirObservationTime() async throws {
+        let future = ISO8601DateFormatter().date(from: "2026-03-08T13:00:00Z")!
+        for (provider, origin) in [(ProviderID.codex, "openai-codex"), (.claude, "anthropic")] {
+            let baseline = entry("same", provider: origin, at: "2026-03-08T11:00:00Z", usage: "\"input\":10,\"output\":1,\"cacheRead\":0,\"cacheWrite\":0")
+            let revisions = [
+                entry("same", provider: origin),
+                entry("same", provider: origin, usage: "\"input\":-1"),
+                entry("missing", provider: origin, usage: "\"input\":10"),
+                entry("same", provider: origin).replacingOccurrences(of: "\"id\":\"same\",", with: ""),
+                entry("same", provider: origin == "anthropic" ? "openai-codex" : "anthropic")
+            ]
+            for revision in revisions {
+                let root = try directory()
+                try save(header() + baseline + revision.replacingOccurrences(of: "T12:", with: "T13:"), root: root)
+                let reader = LocalUsageReader()
+                let observed = await reader.scan(accountID: "local", provider: provider, root: root, now: future.addingTimeInterval(-3600), calendar: calendar, source: .omp)
+                XCTAssertEqual(observed.summaries.map(\.counters.total), [11, 11, 11])
+                XCTAssertTrue(observed.summaries.allSatisfy { !$0.isPartial })
+                XCTAssertNil(observed.message)
+                let overview = try XCTUnwrap(LocalUsageOverview.aggregate([try XCTUnwrap(observed.overviewFacts)], now: future.addingTimeInterval(-3600), calendar: calendar))
+                XCTAssertEqual(overview.periods.first?.tokens, 11)
+                XCTAssertFalse(overview.isPartial)
+                let eligible = await reader.scan(accountID: "local", provider: provider, root: root, now: future, calendar: calendar, source: .omp)
+                XCTAssertEqual(eligible.summaries.map(\.counters.total), [11, 11, 11])
+                XCTAssertEqual(eligible.summaries.map(\.observedAt), observed.summaries.map(\.observedAt))
+                XCTAssertTrue(eligible.summaries.allSatisfy(\.isPartial))
+                XCTAssertNotNil(eligible.message)
+            }
+        }
+    }
+
     func testMixedProvidersRecursiveCopiesAndNormalizedTotals() async throws {
         let root = try directory()
         let nested = root.appendingPathComponent("project")
@@ -135,7 +188,7 @@ final class OMPUsageTests: XCTestCase {
         XCTAssertEqual(result.summaries[2].periodEnd!.timeIntervalSince(result.summaries[2].periodStart!), 167 * 3600)
         try save(header("next-day") + entry("tomorrow", at: "2026-03-09T07:00:00Z"), root: root, file: "d.jsonl")
         let nextDay = await scan(root)
-        XCTAssertEqual(nextDay.summaries.map(\.counters.total), [20, 40, 80])
+        XCTAssertEqual(nextDay.summaries.map(\.counters.total), [40, 40, 80])
     }
 
     func testTrailingRecordStaleFallbackReplacementAndSourceIsolation() async throws {

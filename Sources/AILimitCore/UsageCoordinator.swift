@@ -1,6 +1,10 @@
 import Foundation
 import AILimitShared
 
+public enum SnapshotPublicationResult: Sendable, Equatable {
+    case shared, appOnly, failed
+}
+
 public struct SnapshotStore: Sendable {
     public let url: URL
     private let groupURL: URL?
@@ -19,17 +23,30 @@ public struct SnapshotStore: Sendable {
     }
     public func read() -> SharedSnapshot? {
         let primary = SnapshotReader.read(groupURL); let fallback = SnapshotReader.read(fallbackURL)
-        if let primary, let fallback { return primary.updatedAt >= fallback.updatedAt ? primary : fallback }
+        if let primary, let fallback {
+            if primary.updatedAt != fallback.updatedAt { return primary.updatedAt > fallback.updatedAt ? primary : fallback }
+            // ISO8601 snapshot dates have second precision. Resolve ties using the
+            // actual write times, without reusing URL resource-value caches.
+            if let groupURL,
+               let primaryWrite = try? URL(fileURLWithPath: groupURL.path).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               let fallbackWrite = try? URL(fileURLWithPath: fallbackURL.path).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               fallbackWrite > primaryWrite { return fallback }
+            return primary
+        }
         return primary ?? fallback
     }
-    fileprivate func clear(_ snapshot: SharedSnapshot) throws -> Bool {
+    fileprivate func writeAllCopies(_ snapshot: SharedSnapshot) throws -> Bool {
         let data = try snapshot.encoded()
-        // Reset both copies: a fallback from an earlier sharing failure must not
-        // reappear on a later launch. Do not report success if either write fails.
+        // Attempt both copies even if one fails. This is not a cross-file transaction;
+        // a failed copy must remain a visible, retryable cleanup failure.
+        var failure: (any Error)?
         for target in Set([fallbackURL] + (groupURL.map { [$0] } ?? [])) {
-            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: target, options: .atomic)
+            do {
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: target, options: .atomic)
+            } catch { if failure == nil { failure = error } }
         }
+        if let failure { throw failure }
         return groupURL != nil
     }
 }
@@ -53,6 +70,23 @@ private actor FetchSlots {
     func release() { if queue.isEmpty { active -= 1 } else { queue.removeFirst().1.resume(returning: true) } }
 }
 public actor UsageCoordinator {
+    /// Only remote fields are checkpointed; local arrays/facts stay account-scoped.
+    private struct RemoteCheckpoint {
+        let status: ConnectionStatus
+        let lastSuccess: UsageSnapshot?
+        let lastAttemptAt: Date?
+        let message: String?
+        let retryAfter: Date?
+        init(_ state: ProviderState) {
+            status = state.status; lastSuccess = state.lastSuccess
+            lastAttemptAt = state.lastAttemptAt; message = state.message; retryAfter = state.retryAfter
+        }
+        func restore(into state: inout ProviderState) {
+            state.status = status; state.lastSuccess = lastSuccess
+            state.lastAttemptAt = lastAttemptAt; state.message = message; state.retryAfter = retryAfter
+        }
+    }
+    private var remoteCheckpoints: [String: (generation: Int, remote: RemoteCheckpoint)] = [:]
     private var connections: [String: Connection] = [:]
     private var order: [String] = []
     private var states: [String: ProviderState] = [:]
@@ -63,8 +97,8 @@ public actor UsageCoordinator {
     private var resetting = false
     private var overviewScans: [String: (generation: Int, facts: LocalOverviewFacts)] = [:]
     private var usageOverview: UsageOverview?
-    private let secrets: any SecretStore; private let http: any HTTPTransport; private let process: any ProcessRunning; private let now: @Sendable () -> Date; private let store: SnapshotStore; private let local = LocalUsageReader(); private let slots = FetchSlots(); private let changed: @Sendable (SharedSnapshot, String?) -> Void
-    public init(connections: [Connection], secrets: any SecretStore = KeychainStore(), http: any HTTPTransport = SecureHTTPTransport(), process: any ProcessRunning = SafeProcessRunner(), store: SnapshotStore = SnapshotStore(), now: @escaping @Sendable () -> Date = { Date() }, changed: @escaping @Sendable (SharedSnapshot, String?) -> Void = { _, _ in }) {
+    private let secrets: any SecretStore; private let http: any HTTPTransport; private let process: any ProcessRunning; private let now: @Sendable () -> Date; private let store: SnapshotStore; private let local = LocalUsageReader(); private let slots = FetchSlots(); private let changed: @Sendable (SharedSnapshot, SnapshotPublicationResult) -> Void
+    public init(connections: [Connection], secrets: any SecretStore = KeychainStore(), http: any HTTPTransport = SecureHTTPTransport(), process: any ProcessRunning = SafeProcessRunner(), store: SnapshotStore = SnapshotStore(), now: @escaping @Sendable () -> Date = { Date() }, changed: @escaping @Sendable (SharedSnapshot, SnapshotPublicationResult) -> Void = { _, _ in }) {
         self.secrets = secrets; self.http = http; self.process = process; self.store = store; self.now = now; self.changed = changed
         // Ambiguous IDs must not choose one account's credentials or cached state arbitrarily.
         var seen: Set<String> = []; var duplicates: Set<String> = []
@@ -96,6 +130,7 @@ public actor UsageCoordinator {
               initial == nil || initial?.provider == connection.provider else { return }
         let localChanged = connections[id]?.provider != connection.provider || connections[id]?.localFolder != connection.localFolder || connections[id]?.localConsentedAt != connection.localConsentedAt || (connections[id]?.localSource ?? .native) != (connection.localSource ?? .native)
         generations[id, default: 0] += 1
+        remoteCheckpoints.removeValue(forKey: id)
         let generation = generations[id, default: 0]
         if localChanged { overviewScans.removeValue(forKey: id) }
         else if let previous = overviewScans[id] { overviewScans[id] = (generation, previous.facts) }
@@ -117,6 +152,59 @@ public actor UsageCoordinator {
         rebuildOverview()
         persist()
     }
+    /// The caller has already durably removed local consent. Finish cleanup even
+    /// after shutdown admission closes, without recreating a deleted account.
+    public func revokeLocalConsent(_ accountID: String) async throws {
+        guard connections[accountID] != nil else {
+            // Reset/disconnect may already have removed the account while its
+            // old job is still draining. Do not return before that reader stops.
+            let generation = generations[accountID, default: 0]
+            let previousJob = jobs[accountID]
+            previousJob?.cancel()
+            await previousJob?.value
+            guard generations[accountID, default: 0] == generation, connections[accountID] == nil else { return }
+            await local.forget(accountID)
+            guard generations[accountID, default: 0] == generation, connections[accountID] == nil else { return }
+            try publishAllCopies()
+            return
+        }
+        let oldGeneration = generations[accountID, default: 0]
+        restoreRemoteIfLoading(accountID, generation: oldGeneration)
+        generations[accountID] = oldGeneration + 1
+        let generation = oldGeneration + 1
+        remoteCheckpoints.removeValue(forKey: accountID)
+        transitioning.insert(accountID)
+        defer { if generations[accountID] == generation { transitioning.remove(accountID) } }
+        let previousJob = jobs[accountID]
+        previousJob?.cancel()
+        connections[accountID]?.localFolder = nil
+        connections[accountID]?.localConsentedAt = nil
+        connections[accountID]?.localSource = nil
+        states[accountID]?.localTokens = []
+        states[accountID]?.localMessage = nil
+        overviewScans.removeValue(forKey: accountID)
+        rebuildOverview()
+        // Leave the job registered: shutdown/reset must also drain protected
+        // token rotation and the reader's bounded synchronous scan.
+        await previousJob?.value
+        guard generations[accountID] == generation else { return }
+        jobs.removeValue(forKey: accountID)
+        await local.forget(accountID)
+        guard generations[accountID] == generation else { return }
+        try publishAllCopies()
+    }
+    private func restoreRemoteIfLoading(_ id: String, generation: Int) {
+        guard var state = states[id], state.status == .loading else { return }
+        if let checkpoint = remoteCheckpoints[id], checkpoint.generation == generation,
+           checkpoint.remote.status != .loading {
+            checkpoint.remote.restore(into: &state)
+        } else {
+            // A persisted loading state has no reliable prior authentication state.
+            state.status = .unavailable
+            state.message = "조회 미완료 · 새로고침 필요"
+        }
+        states[id] = state
+    }
     public func rename(_ accountID: String, accountName: String) async {
         guard !stopped, !resetting, !accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, connections[accountID] != nil else { return }
         connections[accountID]?.accountName = accountName
@@ -126,6 +214,7 @@ public actor UsageCoordinator {
     public func disconnect(_ id: String) async {
         guard !stopped, !resetting else { return }
         generations[id, default: 0] += 1
+        remoteCheckpoints.removeValue(forKey: id)
         let generation = generations[id, default: 0]
         transitioning.insert(id)
         defer { if generations[id] == generation { transitioning.remove(id) } }
@@ -165,18 +254,11 @@ public actor UsageCoordinator {
         for task in pending { task.cancel() }
         connections.removeAll(); order.removeAll(); states.removeAll()
         overviewScans.removeAll(); usageOverview = nil
+        remoteCheckpoints.removeAll()
         for task in pending { await task.value }
         jobs.removeAll(); transitioning.removeAll()
         for id in ids { await local.forget(id) }
-        guard !stopped else { return }
-        let value = current()
-        do {
-            let shared = try store.clear(value)
-            changed(value, shared ? nil : "위젯 공유 설정 필요")
-        } catch {
-            changed(value, "사용량 파일 저장 실패 · 디스크와 권한을 확인하세요.")
-            throw error
-        }
+        try publishAllCopies()
     }
     public func refresh(only: String? = nil) async {
         guard !stopped, !resetting, !Task.isCancelled else { return }
@@ -192,15 +274,26 @@ public actor UsageCoordinator {
     }
     private func collect(_ connection: Connection, generation: Int) async {
         let id = connection.id
+        defer {
+            if generations[id, default: 0] == generation {
+                if Task.isCancelled { restoreRemoteIfLoading(id, generation: generation) }
+                jobs.removeValue(forKey: id)
+                if remoteCheckpoints[id]?.generation == generation { remoteCheckpoints.removeValue(forKey: id) }
+            }
+        }
         guard await slots.acquire() else { return }
         guard !Task.isCancelled, generations[id, default: 0] == generation else { await slots.release(); return }
         var state = states[id] ?? ProviderState(provider: connection.provider, connectionID: id, accountName: connections[id]?.accountName ?? connection.accountName)
         var overviewFacts: LocalOverviewFacts?
         if connection.enabled, connection.consentedAt != nil, (state.retryAfter ?? .distantPast) <= now() {
+            remoteCheckpoints[id] = (generation, RemoteCheckpoint(state))
             state.status = .loading; state.lastAttemptAt = now(); states[id] = state; persist()
             let context = FetchContext(connection: connection, secrets: secrets, http: http, process: process, now: now)
             do { let value = try await Providers.make(connection.provider).fetch(context: context); state.lastSuccess = value; state.status = .ready; state.message = value.windows.isEmpty && value.balances.isEmpty ? "사용량 미제공" : nil; state.retryAfter = nil }
             catch { state.message = (error as? UsageError)?.localizedDescription ?? "조회 실패"; switch error { case UsageError.authentication: state.status = .needsAuthentication; case UsageError.unavailable: state.status = .unavailable; case UsageError.rateLimited(let date): state.status = .unavailable; state.retryAfter = date; default: state.status = .failed } }
+            if !Task.isCancelled, generations[id, default: 0] == generation {
+                remoteCheckpoints[id] = (generation, RemoteCheckpoint(state))
+            }
         }
         if !Task.isCancelled, generations[id, default: 0] == generation, let folder = connection.localFolder, connection.localConsentedAt != nil {
             let result = await local.scan(accountID: id, provider: connection.provider, root: folder, now: now(), source: connection.localSource ?? .native); state.localTokens = result.summaries; state.localMessage = result.message
@@ -210,7 +303,7 @@ public actor UsageCoordinator {
         guard !Task.isCancelled, generations[id, default: 0] == generation, let currentConnection = connections[id] else { return }
         state.accountName = currentConnection.accountName
         if let overviewFacts { overviewScans[id] = (generation, overviewFacts); rebuildOverview() }
-        states[id] = state; jobs.removeValue(forKey: id); persist()
+        states[id] = state; persist()
     }
     private func rebuildOverview() {
         let scans = overviewScans.compactMap { id, value -> LocalOverviewFacts? in
@@ -221,5 +314,19 @@ public actor UsageCoordinator {
         let expected = connections.values.filter { $0.localConsentedAt != nil && $0.localFolder != nil }.count
         usageOverview = LocalUsageOverview.aggregate(scans, now: now(), awaitingScans: scans.count < expected)
     }
-    private func persist() { let value = current(); do { let shared = try store.write(value); changed(value, shared ? nil : "위젯 공유 설정 필요") } catch { changed(value, "사용량 파일 저장 실패 · 디스크와 권한을 확인하세요.") } }
+    private func publishAllCopies() throws {
+        let value = current()
+        do {
+            let shared = try store.writeAllCopies(value)
+            changed(value, shared ? .shared : .appOnly)
+        } catch {
+            changed(value, .failed)
+            throw error
+        }
+    }
+    private func persist() {
+        let value = current()
+        do { let shared = try store.write(value); changed(value, shared ? .shared : .appOnly) }
+        catch { changed(value, .failed) }
+    }
 }

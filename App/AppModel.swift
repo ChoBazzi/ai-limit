@@ -4,6 +4,17 @@ import WidgetKit
 import AILimitCore
 import AILimitShared
 
+enum EditorSection: Equatable {
+    case login
+    case local(LocalTokenSource)
+}
+
+struct EditorReveal: Identifiable, Equatable {
+    let id = UUID()
+    let connectionID: String
+    let section: EditorSection
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var settings = ConnectionSettings()
@@ -22,7 +33,12 @@ final class AppModel: ObservableObject {
     @Published var accountName = "계정 1"
     @Published private(set) var draft = Connection(provider: .codex, accountName: "계정 1")
     @Published var message: String?
-    @Published var sharingMessage: String?
+    @Published private(set) var publicationResult: SnapshotPublicationResult?
+    @Published var editorReveal: EditorReveal?
+    @Published var showingLocalSetup = false
+    @Published var showingWidgetHelp = false
+    @Published private(set) var localCleanupAccountID: String?
+    @Published private(set) var localDraftID: String?
     @Published var settingsCorrupt = false
     @Published var busy = false
     @Published var organizations: [ClaudeOrganization] = []
@@ -39,17 +55,23 @@ final class AppModel: ObservableObject {
     private let secrets: any SecretStore
     private let http: any HTTPTransport
     private var loop: Task<Void, Never>?
-    private var terminating = false
+    @Published private(set) var terminating = false
+    private weak var application: NSApplication?
+    private var localRevocationTask: Task<Void, Never>?
+    private let hasSharingLocation: Bool
     private var wakeObserver: NSObjectProtocol?
-    lazy var coordinator = UsageCoordinator(connections: settings.connections, secrets: secrets, http: http, store: SnapshotStore(fallbackDirectory: settingsStore.url.deletingLastPathComponent()), changed: { [weak self] snapshot, warning in
-        Task { @MainActor in self?.snapshot = snapshot; self?.sharingMessage = warning; WidgetCenter.shared.reloadTimelines(ofKind: "dev.bazzi.ai-limit.usage") }
+    lazy var coordinator = UsageCoordinator(connections: settings.connections, secrets: secrets, http: http, store: SnapshotStore(fallbackDirectory: settingsStore.url.deletingLastPathComponent()), changed: { [weak self] snapshot, result in
+        Task { @MainActor in
+            self?.snapshot = snapshot
+            self?.publicationResult = result
+            WidgetCenter.shared.reloadTimelines(ofKind: "dev.bazzi.ai-limit.usage")
+        }
     })
     init(settingsStore: SettingsStore = SettingsStore(), secrets: any SecretStore = KeychainStore(), http: any HTTPTransport = SecureHTTPTransport()) {
         self.settingsStore = settingsStore; self.secrets = secrets; self.http = http
+        hasSharingLocation = SnapshotReader.groupURL() != nil
         do { settings = try settingsStore.load() } catch { settingsCorrupt = true; message = "설정 파일이 손상되었습니다. 자동으로 덮어쓰지 않습니다. 재설정을 선택하세요." }
         selectDefaultAccount()
-        sharingMessage = SnapshotReader.groupURL() == nil ? "위젯 공유 설정 필요" : nil
-        applyAppearance()
         loop = Task { [weak self] in
             guard let self else { return }; snapshot = await coordinator.current()
             while !Task.isCancelled {
@@ -70,13 +92,32 @@ final class AppModel: ObservableObject {
         }
     }
     var colorScheme: ColorScheme? { settings.theme == "dark" ? .dark : settings.theme == "light" ? .light : nil }
+    var canResetSettings: Bool { settingsCorrupt && !busy && !terminating }
+    var isLocalOnlyDraft: Bool { selectedConnectionID == nil && localDraftID == draft.id }
+    var hasUnsavedAccountName: Bool { accountName != connection(selected).accountName }
+    var sharingMessage: String? {
+        switch publicationResult {
+        case .shared: nil
+        case .appOnly: "앱 내부에만 저장됨 · 위젯 공유 확인 필요"
+        case .failed: "스냅샷 저장 실패 · 디스크와 권한을 확인하세요."
+        case nil: hasSharingLocation ? nil : "위젯 공유 설정 필요"
+        }
+    }
+    var widgetSharingStatusText: String {
+        switch publicationResult {
+        case .shared: "마지막 스냅샷 공유 저장 성공"
+        case .appOnly: "앱 내부에만 저장됨 · 위젯 공유 확인 필요"
+        case .failed: "스냅샷 저장 실패 · 디스크와 권한을 확인하세요."
+        case nil: hasSharingLocation ? "공유 경로 접근 가능 · 저장 결과 미확인" : "위젯 공유 설정 필요 · 저장 결과 미확인"
+        }
+    }
     func menuTitle(at now: Date) -> String {
         guard let pin = settings.pinnedConnectionID, let connection = settings.connections.first(where: { $0.id == pin }) else { return "AI" }
         guard let state = snapshot.providers.first(where: { $0.connectionID == pin }) else { return connection.provider.title + " · " + connection.accountName + " · 한도 미제공" }
         return UsageFormat.menuTitle(state, at: now)
     }
     var accounts: [Connection] { settings.connections.filter { $0.provider == selected } }
-    var canChangeAccount: Bool { !busy || canCancelOAuth }
+    var canChangeAccount: Bool { !terminating && (!busy || canCancelOAuth) }
     func connection(_ provider: ProviderID) -> Connection {
         if provider == selected {
             return settings.connections.first { $0.id == selectedConnectionID && $0.provider == provider } ?? draft
@@ -97,13 +138,56 @@ final class AppModel: ObservableObject {
     }
     func selectAccount(_ accountID: String) {
         guard canChangeAccount, let account = settings.connections.first(where: { $0.id == accountID }) else { return }
+        editorReveal = nil; localDraftID = nil
         cancelOAuth(); selected = account.provider; selectedConnectionID = accountID
         accountName = account.accountName; message = nil; organizations = []
     }
     func addAccount() {
         guard canChangeAccount else { return }
+        editorReveal = nil; localDraftID = nil
         cancelOAuth(); showOverview = false; draft = makeDraft()
         selectedConnectionID = nil; accountName = draft.accountName; message = nil; organizations = []
+    }
+    func openLocalSetup() {
+        guard canChangeAccount, !settingsCorrupt else { return }
+        showingWidgetHelp = false
+        showingLocalSetup = true
+    }
+    @discardableResult
+    func finishLocalSetup(provider: ProviderID, accountID: String?, source: LocalTokenSource) -> Bool {
+        guard canChangeAccount, !settingsCorrupt, provider == .codex || provider == .claude else { return false }
+        if let accountID {
+            guard settings.connections.contains(where: { $0.id == accountID && $0.provider == provider }) else {
+                message = "선택한 계정이 없어졌습니다. 다시 선택하세요."
+                return false
+            }
+            revealEditor(accountID: accountID, section: .local(source))
+        } else {
+            selected = provider
+            addAccount()
+            localDraftID = draft.id
+            editorReveal = EditorReveal(connectionID: draft.id, section: .local(source))
+        }
+        showingLocalSetup = false
+        return true
+    }
+    func revealEditor(accountID: String, section: EditorSection) {
+        guard canChangeAccount, settings.connections.contains(where: { $0.id == accountID }) else { return }
+        if case .local = section {
+            guard let account = settings.connections.first(where: { $0.id == accountID }),
+                  account.provider == .codex || account.provider == .claude else { return }
+        }
+        if selectedConnectionID != accountID { selectAccount(accountID) }
+        else { cancelOAuth(); showOverview = false }
+        editorReveal = EditorReveal(connectionID: accountID, section: section)
+    }
+    func consumeEditorReveal(_ requestID: UUID) {
+        if editorReveal?.id == requestID { editorReveal = nil }
+    }
+    func refreshAccount(_ accountID: String) async {
+        guard !terminating, !busy, !settingsCorrupt,
+              settings.connections.contains(where: { $0.id == accountID }) else { return }
+        await coordinator.refresh(only: accountID)
     }
     private func validatedAccountName() throws -> String {
         let name = accountName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -127,7 +211,14 @@ final class AppModel: ObservableObject {
         } catch { message = (error as? UsageError)?.localizedDescription ?? "계정 이름 저장 실패" }
     }
     func persistPreferences() { applyAppearance(); guard !settingsCorrupt else { return }; do { try settingsStore.save(settings) } catch { message = "설정을 저장하지 못했습니다." } }
-    private func applyAppearance() { NSApp.appearance = settings.theme == "dark" ? NSAppearance(named: .darkAqua) : settings.theme == "light" ? NSAppearance(named: .aqua) : nil }
+    func attachApplication(_ application: NSApplication) {
+        self.application = application
+        applyAppearance()
+    }
+    private func applyAppearance() {
+        guard let application else { return } // The launch callback applies the latest saved preference.
+        application.appearance = settings.theme == "dark" ? NSAppearance(named: .darkAqua) : settings.theme == "light" ? NSAppearance(named: .aqua) : nil
+    }
     func chooseFile(directory: Bool, codexHome: Bool = false, initialDirectory: URL? = nil) -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = directory; panel.canChooseFiles = !directory; panel.allowsMultipleSelection = false
@@ -283,6 +374,7 @@ final class AppModel: ObservableObject {
         // Cancelling the loop alone does not cancel the coordinator's unstructured
         // jobs. Stop admission and drain protected credential rotations as well.
         await coordinator.shutdown()
+        await localRevocationTask?.value
         await loop?.value
         await oauthTask?.value
         loop = nil
@@ -328,6 +420,37 @@ final class AppModel: ObservableObject {
             message = "이 계정의 연결과 전용 Keychain을 삭제했습니다. 다른 계정은 유지됩니다. 승인 권한은 서비스 설정에서 별도로 철회하세요. 기존 CLI 로그인과 원본 로그는 유지됩니다."
         } catch { message = "연결 해제 저장 실패. 이 계정의 자동 조회를 중지했습니다. 다시 시도하세요." }
     }
+    func disconnectLocal(_ accountID: String) async {
+        guard !terminating, !settingsCorrupt, !busy,
+              let index = settings.connections.firstIndex(where: { $0.id == accountID }) else { return }
+        busy = true
+        defer { busy = false }
+        var updated = settings
+        updated.connections[index].localFolder = nil
+        updated.connections[index].localConsentedAt = nil
+        updated.connections[index].localSource = nil
+        do { try settingsStore.save(updated) }
+        catch {
+            message = "읽기 동의 철회 저장 실패 · 기존 로컬 연결을 유지합니다."
+            return
+        }
+        settings = updated
+        message = "로컬 읽기 중단 및 표시 정리 중…"
+        let task = Task {
+            do {
+                try await coordinator.revokeLocalConsent(accountID)
+                localCleanupAccountID = nil
+                message = "이 계정의 로컬 읽기 동의와 표시를 해제했습니다. 원격 연결과 원본 파일은 유지됩니다."
+            } catch {
+                localCleanupAccountID = accountID
+                message = "로컬 읽기는 해제했지만 위젯 캐시 정리에 실패했습니다. 표시 정리를 다시 시도하세요."
+            }
+            snapshot = await coordinator.current()
+        }
+        localRevocationTask = task
+        await task.value
+        localRevocationTask = nil
+    }
     func connectLocal(_ id: ProviderID, source: LocalTokenSource = .native) async {
         guard !terminating, !settingsCorrupt, !busy else { return }
         busy = true; defer { busy = false }
@@ -347,21 +470,27 @@ final class AppModel: ObservableObject {
         } catch { message = (error as? UsageError)?.localizedDescription ?? "로컬 연결 저장 실패" }
     }
     func resetSettings() async {
-        cancelOAuth()
-        await oauthTask?.value
-        guard !terminating, !busy else { return }
+        guard canResetSettings else { return }
         busy = true
         defer { busy = false }
+        var stage = "저장된 사용량·위젯 캐시 정리"
         do {
             try await coordinator.reset()
-            guard !terminating else { return }
             snapshot = await coordinator.current()
-            guard !terminating else { return }
+            guard !terminating else { message = "종료로 초기화가 중단됐습니다. 완료된 캐시 정리는 되돌리지 않습니다."; return }
+            stage = "앱 전용 로그인 정보 삭제"
             try secrets.removeAll()
-            let fresh = ConnectionSettings(); try settingsStore.save(fresh)
-            settings = fresh; settingsCorrupt = false; selectDefaultAccount()
-            message = "설정과 앱 전용 Keychain을 재설정했습니다. 서비스에서 승인한 앱 권한은 별도로 철회하세요."
-        } catch { message = "재설정 실패 · 파일 및 Keychain 권한을 확인하세요." }
+            stage = "기본 설정 저장"
+            let fresh = ConnectionSettings()
+            try settingsStore.save(fresh)
+            settings = fresh; settingsCorrupt = false
+            editorReveal = nil; localDraftID = nil; localCleanupAccountID = nil
+            selectDefaultAccount(); applyAppearance()
+            message = "모든 앱 연결과 설정을 초기화했습니다. 원본 로그·CLI 로그인·서비스 승인 권한은 유지됩니다."
+        } catch {
+            snapshot = await coordinator.current()
+            message = "\(stage) 실패 · 완료된 삭제는 되돌리지 않습니다. 파일·Keychain 권한을 확인하고 다시 시도하세요."
+        }
     }
     func handle(_ url: URL) {
         guard url.scheme == "ailimit", url.user == nil, url.password == nil, url.port == nil,

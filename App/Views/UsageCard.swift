@@ -16,6 +16,52 @@ struct ProviderMark: View {
     }
 }
 
+private func resetReading(_ window: QuotaWindow, at now: Date) -> (primary: String, secondary: String?) {
+    let label = UsageFormat.resetLabel(window, at: now)
+    if window.resetPrecision == .dateOnly {
+        return (label + (window.hasResetElapsed(at: now) ? " · 시각 미제공" : ""), nil)
+    }
+    guard window.resetsAt != nil else { return (label, nil) }
+    if window.resetPrecision == .exact {
+        let summary = UsageFormat.resetSummary(window, at: now)
+        return (summary, label == summary ? nil : label)
+    }
+    return (label + " · 시각 미제공", nil)
+}
+
+private struct AccountObservation: View {
+    let state: ProviderState
+    let now: Date
+    var compact = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var statusColor: Color {
+        guard [.needsAuthentication, .failed, .unavailable].contains(state.status) else { return .secondary }
+        let rgb = QuotaLevel.low.accentRGB(dark: colorScheme == .dark)
+        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+
+    var body: some View {
+        let status = UsageFormat.connectionStatusPresentation(state.status)
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Label(status.label, systemImage: status.symbol).foregroundStyle(statusColor)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 0)
+            Text(state.lastSuccess.map {
+                "관찰 " + $0.fetchedAt.formatted(
+                    date: UsageFormat.observationIssue(state, at: now) == nil ? .omitted : .abbreviated,
+                    time: .shortened)
+            } ?? "아직 관찰 없음")
+                .monospacedDigit().foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+        }.font(.system(size: compact ? 9 : 11))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(status.label + ", " + (state.lastSuccess.map {
+                "관찰 " + $0.fetchedAt.formatted(date: .abbreviated, time: .shortened)
+            } ?? "아직 관찰 없음"))
+    }
+}
+
 private struct QuotaReading: View {
     let window: QuotaWindow
     let state: ProviderState
@@ -38,12 +84,10 @@ private struct QuotaReading: View {
         return reading
     }
     private var accessibilityReading: String {
-        let observation = state.lastSuccess.map { "관찰 " + $0.fetchedAt.formatted(date: .abbreviated, time: .shortened) } ?? ""
-        return [state.displayTitle, window.title,
-                detail ? UsageFormat.quota(window) : UsageFormat.compactQuota(window),
-                UsageFormat.quotaWarning(window), UsageFormat.resetDisplay(window, at: now), UsageFormat.resetLabel(window, at: now),
-                window.resetDescription, UsageFormat.observationIssue(state, at: now) ?? (state.status == .loading ? "갱신 중" : "연결됨"),
-                observation].compactMap { $0 }.joined(separator: ", ")
+        let reset = resetReading(window, at: now)
+        return [window.title, detail ? UsageFormat.quota(window) : UsageFormat.compactQuota(window),
+                UsageFormat.quotaWarning(window), reset.primary, reset.secondary, window.resetDescription]
+            .compactMap { $0 }.joined(separator: ", ")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: detail ? 5 : 2) {
@@ -70,12 +114,13 @@ private struct QuotaReading: View {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption2.weight(.medium)).foregroundStyle(tint)
             }
-            Label(UsageFormat.resetDisplay(window, at: now), systemImage: "arrow.clockwise")
+            let reset = resetReading(window, at: now)
+            Label(detail ? reset.primary : UsageFormat.resetDisplay(window, at: now), systemImage: "arrow.clockwise")
                 .font(.system(size: compact ? 11 : 12, weight: .semibold)).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
-                .help(UsageFormat.resetLabel(window, at: now))
-            if detail {
-                Text(UsageFormat.resetLabel(window, at: now)).font(.caption).foregroundStyle(.secondary)
+                .help([reset.primary, reset.secondary].compactMap { $0 }.joined(separator: " · "))
+            if detail, let secondary = reset.secondary {
+                Text(secondary).font(.caption).foregroundStyle(.secondary)
             }
             if !compact, let description = window.resetDescription, !description.isEmpty {
                 Text(description).font(.caption2).foregroundStyle(.secondary)
@@ -90,35 +135,21 @@ struct AccountSummary: View {
     let state: ProviderState
     var compact = false
     var pinned = false
-    @Environment(\.colorScheme) private var colorScheme
-    private var attentionColor: Color {
-        let rgb = QuotaLevel.low.accentRGB(dark: colorScheme == .dark)
-        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
-    }
-    private var status: String {
-        switch state.status {
-        case .ready: "연결됨"
-        case .loading: "갱신 중"
-        case .needsAuthentication: "재로그인 필요"
-        case .failed: "조회 실패"
-        case .unavailable: "조회 불가"
-        case .disconnected: state.localTokens.isEmpty ? "연결 확인" : "로컬 기록"
-        }
-    }
-    private var needsAttention: Bool { [.needsAuthentication, .failed, .unavailable].contains(state.status) }
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
             VStack(alignment: .leading, spacing: compact ? 4 : 8) {
                 HStack(spacing: 7) {
                     ProviderMark(provider: state.provider, size: compact ? 24 : 30)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(state.accountName).font(compact ? .caption.weight(.semibold) : .headline).lineLimit(1)
+                        Text(state.accountName).font(compact ? .caption.weight(.semibold) : .headline)
+                            .lineLimit(1).truncationMode(.middle).help(state.displayTitle)
                         Text(state.provider.title + (state.lastSuccess?.plan.map { " · " + $0 } ?? "")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
+                    }.layoutPriority(1)
                     Spacer(minLength: 2)
                     if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(state.provider.accent).accessibilityLabel("메뉴 막대 고정") }
                     Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.tertiary)
                 }
+                AccountObservation(state: state, now: timeline.date, compact: compact)
                 if let usage = state.lastSuccess {
                     let issue = UsageFormat.observationIssue(state, at: timeline.date)
                     if let issue {
@@ -142,19 +173,13 @@ struct AccountSummary: View {
                         .font(.system(size: compact ? 11 : 12, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(UsageFormat.observationIssue(state, at: timeline.date) == nil ? Color.primary : Color.secondary)
                 }
-                Divider()
-                Text(UsageFormat.localTokens(state, at: timeline.date))
-                    .font(.system(size: compact ? 9 : 11)).foregroundStyle(.secondary).lineLimit(compact ? 1 : 2)
-                    .help("별도로 읽기 동의한 이 Mac의 기록입니다. 현재 원격 계정의 전체 토큰 사용량이 아니며, 토큰을 한도 퍼센트에서 추정하지 않습니다.")
-                HStack(spacing: 4) {
-                    Image(systemName: needsAttention ? "exclamationmark.circle.fill" : state.status == .loading ? "arrow.triangle.2.circlepath" : "circle.fill")
-                        .font(.system(size: needsAttention ? 9 : 5))
-                    Text(status)
-                    Spacer(minLength: 0)
-                    if let usage = state.lastSuccess {
-                        Text("관찰 " + usage.fetchedAt.formatted(date: UsageFormat.observationIssue(state, at: timeline.date) == nil ? .omitted : .abbreviated, time: .shortened)).monospacedDigit()
-                    }
-                }.font(.system(size: compact ? 9 : 10)).foregroundStyle(needsAttention ? attentionColor : Color.secondary)
+                if !state.localTokens.isEmpty || state.localMessage != nil {
+                    Divider()
+                    Text(UsageFormat.localTokens(state, at: timeline.date))
+                        .font(.system(size: compact ? 9 : 11)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help("별도로 읽기 동의한 이 Mac의 기록입니다. 현재 원격 계정의 전체 토큰 사용량이 아니며, 토큰을 한도 퍼센트에서 추정하지 않습니다.")
+                }
                 if !compact, let message = state.message { Text(message).font(.caption2).foregroundStyle(.secondary).lineLimit(2) }
             }
         }
@@ -180,7 +205,6 @@ struct DashboardAccountCard: View {
 struct UsageCard: View {
     let state: ProviderState
     var compact = false
-    private var statusLabel: String { switch state.status { case .disconnected: "연결 안 됨"; case .loading: "갱신 중"; case .ready: "연결됨"; case .needsAuthentication: "재연결 필요"; case .unavailable: "현재 조회 불가"; case .failed: "조회 실패" } }
     private var sourceLabel: String {
         guard let source = state.lastSuccess?.source else {
             return state.localTokens.isEmpty ? "구독 한도 미연결" : "로컬 기록"
@@ -207,7 +231,9 @@ struct UsageCard: View {
                 if state.status == .loading { ProgressView().controlSize(.small) }
                 Text(sourceLabel).font(.caption2.weight(.medium)).padding(.horizontal, 7).padding(.vertical, 4).background(.quaternary, in: Capsule())
             }
-            HStack { Label(statusLabel, systemImage: state.status == .ready ? "checkmark.circle" : "info.circle"); if let plan = state.lastSuccess?.plan { Text(plan) } }.font(.caption).foregroundStyle(.secondary)
+            AccountObservation(state: state, now: timeline.date)
+            if let plan = state.lastSuccess?.plan { Text(plan).font(.caption).foregroundStyle(.secondary) }
+            if let message = state.message { Text(message).font(.caption).foregroundStyle(.secondary) }
             if let usage = state.lastSuccess {
                 if usage.source == .publicCLI { Text("선택한 CLI 로그인 계정").font(.caption2).foregroundStyle(.secondary) }
                 let issue = UsageFormat.observationIssue(state, at: timeline.date)
@@ -228,13 +254,13 @@ struct UsageCard: View {
                     }.font(.caption).foregroundStyle(issue == nil ? Color.primary : Color.secondary)
                 }
                 if usage.windows.isEmpty && usage.balances.isEmpty { Text("사용량 미제공").font(.caption).foregroundStyle(.secondary) }
-                Label("마지막 관찰 " + usage.fetchedAt.formatted(date: .abbreviated, time: .shortened), systemImage: "clock").font(.caption2).foregroundStyle(.secondary)
             }
-            if let message = state.message { Text(message).font(.caption).foregroundStyle(.secondary) }
-            Divider()
-            Text("로컬 기록").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Text(UsageFormat.localTokens(state, at: timeline.date)).font(.subheadline.weight(.medium))
             if !state.localTokens.isEmpty || state.localMessage != nil {
+                Divider()
+                Text("로컬 기록").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(UsageFormat.localTokens(state, at: timeline.date)).font(.subheadline.weight(.medium))
+                Text("이 Mac에 남아 있는 기록이며 원격 계정 전체 사용량이 아닙니다. 일부 기록이나 출력 토큰이 누락될 수 있습니다.")
+                    .font(.caption2).foregroundStyle(.secondary)
                 DisclosureGroup("이 Mac의 로컬 토큰") {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(Array(state.localTokens.enumerated()), id: \.offset) { _, summary in
@@ -293,22 +319,30 @@ private struct ResetCreditsDetail: View {
 struct UsageOverviewView: View {
     let overview: UsageOverview?
     let hasLocalSource: Bool
+    var compact = false
     let openConnections: () -> Void
     @State private var showingBasis = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
-                    ForEach(UsagePeriod.allCases) { period in
-                        periodCard(period, at: timeline.date)
+                if hasLocalSource {
+                    HStack(spacing: 8) {
+                        ForEach(UsagePeriod.allCases) { period in
+                            periodCard(period, at: timeline.date)
+                        }
                     }
                 }
                 HStack(spacing: 5) {
-                    Text("이 Mac 기록 · API 환산액(USD) · 실제 청구액 아님")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                    if let overview, timeline.date.timeIntervalSince(overview.generatedAt) >= 900 {
-                        Text("이전 집계").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    if hasLocalSource {
+                        Text("이 Mac 기록 · API 환산액(USD) · 실제 청구액 아님")
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                        if let overview, timeline.date.timeIntervalSince(overview.generatedAt) >= 900 {
+                            Text("이전 집계").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Label("선택 기능 · 이 Mac의 로컬 토큰 기록", systemImage: "doc.text")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
                     if !hasLocalSource {
@@ -345,12 +379,12 @@ struct UsageOverviewView: View {
             }
             HStack(alignment: .firstTextBaseline) {
                 Text(tokenText).font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .lineLimit(1).layoutPriority(1)
                 Spacer(minLength: 6)
                 Text(costText(totals?.estimatedUSD)).font(.system(size: 16, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(.indigo).lineLimit(1).minimumScaleFactor(0.8)
+                    .foregroundStyle(.indigo).lineLimit(1).layoutPriority(1)
             }
-        }.padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.horizontal, compact ? 8 : 12).padding(.vertical, compact ? 5 : 9).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(period.title + ", " + (totals?.tokens.map { $0.formatted() + " 토큰" } ?? tokenText)
@@ -381,7 +415,10 @@ struct UsageOverviewView: View {
                     Text("계정 관리 → 로컬 기록 · 별도 읽기 동의에서 기록 폴더를 연결하면 집계를 시작합니다.")
                 }
                 Text("모델·입력·출력·캐시 단가가 확인되는 요청만 금액을 계산합니다. 추론 토큰은 출력에 포함되므로 중복 과금하지 않습니다. 미산정 요청이 있으면 표시 금액은 계산 가능한 요청의 소계입니다.")
-                Button("로컬 기록 연결 설정", action: openConnections)
+                Button("로컬 기록 연결 설정") {
+                    showingBasis = false
+                    openConnections()
+                }
             }.font(.caption).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(16)
         }.frame(width: 390, height: 340)
     }

@@ -4,6 +4,8 @@ import AILimitShared
 
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
+    @State private var confirmReset = false
+    @State private var localSheetActive = false
     private var states: [ProviderState] {
         ProviderID.allCases.flatMap { provider in
             model.settings.connections.filter { $0.provider == provider }.map { account in
@@ -11,6 +13,11 @@ struct SettingsView: View {
                     ?? ProviderState(provider: provider, connectionID: account.id, accountName: account.accountName)
             }
         }
+    }
+    private var selectedState: ProviderState? {
+        guard let account = model.settings.connections.first(where: { $0.id == model.selectedConnectionID }) else { return nil }
+        return model.snapshot.providers.first { $0.connectionID == account.id }
+            ?? ProviderState(provider: account.provider, connectionID: account.id, accountName: account.accountName)
     }
     var body: some View {
         NavigationSplitView {
@@ -48,14 +55,18 @@ struct SettingsView: View {
                     Picker("화면 모드", selection: $model.settings.theme) { Text("시스템").tag("system"); Text("라이트").tag("light"); Text("다크").tag("dark") }
                         .onChange(of: model.settings.theme) { model.persistPreferences() }
                     Label("앱 실행 중 · 1분 주기 갱신", systemImage: "arrow.triangle.2.circlepath").font(.caption2).foregroundStyle(.secondary)
+                    Button("위젯 추가 및 공유 안내") { model.showingWidgetHelp = true }
+                        .font(.caption).accessibilityHint("공유 저장 상태와 macOS 위젯 추가 방법")
                 }.padding(18)
             }.navigationSplitViewColumnWidth(min: 210, ideal: 225, max: 260)
         } detail: {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if model.settingsCorrupt {
                         Label(model.message ?? "설정 읽기 실패", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                        Button("손상된 설정 재설정", role: .destructive) { Task { await model.resetSettings() } }
+                        Button("손상된 설정 재설정", role: .destructive) { confirmReset = true }
+                            .disabled(!model.canResetSettings)
                     }
                     if model.showOverview { overview }
                     else {
@@ -64,18 +75,31 @@ struct SettingsView: View {
                             Spacer()
                             Text("계정 관리").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         }
-                        if let state = model.snapshot.providers.first(where: { $0.connectionID == model.selectedConnectionID }) { UsageCard(state: state) }
-                        ConnectionEditor(id: model.selected).id(model.connection(model.selected).id)
-                    }
-                    if let sharing = model.sharingMessage {
-                        DisclosureGroup {
-                            Text(sharing + " · 실제 위젯 공유에는 Xcode의 Apple Team과 App Group 서명이 필요합니다. WidgetKit 갱신 시점은 시스템 예산에 따릅니다.").font(.caption).foregroundStyle(.secondary).padding(.top, 8)
-                        } label: { Label("위젯 연결 안내", systemImage: "square.stack.3d.up").font(.caption).foregroundStyle(.secondary) }
+                        if let state = selectedState {
+                            DetailRecoveryView(state: state)
+                            UsageCard(state: state)
+                        }
+                        ConnectionEditor(id: model.selected, connectionID: model.connection(model.selected).id,
+                                         scrollProxy: proxy, canFocus: !localSheetActive && !model.showingLocalSetup && !model.showingWidgetHelp)
+                            .id(model.connection(model.selected).id)
                     }
                 }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
             }.background(Color(nsColor: .windowBackgroundColor))
+            }
         }.frame(minWidth: 900, minHeight: 600)
-        .onDisappear { model.cancelOAuth() }
+        .sheet(isPresented: $model.showingLocalSetup, onDismiss: { localSheetActive = false }) {
+            LocalSetupSheet().onAppear { localSheetActive = true }
+        }
+        .sheet(isPresented: $model.showingWidgetHelp) { WidgetHelpSheet() }
+        .confirmationDialog("AI Limit의 모든 연결과 설정을 초기화할까요?", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("모든 연결과 설정 초기화", role: .destructive) {
+                guard model.canResetSettings else { return }
+                Task { await model.resetSettings() }
+            }.disabled(!model.canResetSettings)
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("모든 계정 연결, AI Limit 전용 Keychain, 로컬 기록 읽기 동의, 메뉴 고정·화면 모드와 저장된 사용량 캐시를 초기화합니다. 원본 로그, CLI 로그인, 외부 서비스 계정·승인 권한과 별도 Antigravity OAuth 설정 파일은 삭제하지 않습니다. 일부 단계가 실패하면 이미 삭제한 항목은 복원되지 않습니다.")
+        }
     }
     private var overview: some View {
         let states = self.states
@@ -93,19 +117,14 @@ struct SettingsView: View {
                 } label: { Label("계정 추가", systemImage: "plus") }.menuStyle(.borderlessButton).fixedSize().padding(.horizontal, 12).padding(.vertical, 7)
                     .background(Color.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 8)).disabled(!model.canChangeAccount || model.settingsCorrupt)
             }
-            HStack(spacing: 12) {
-                summary("등록된 계정", value: states.count, symbol: "person.crop.square", color: .indigo)
-                summary("사용량 있는 계정", value: states.reduce(0) { $0 + ($1.lastSuccess != nil ? 1 : 0) }, symbol: "chart.bar", color: .teal)
-                summary("연결 확인 필요", value: states.reduce(0) { $0 + ([.needsAuthentication, .failed, .unavailable].contains($1.status) ? 1 : 0) }, symbol: "exclamationmark.circle", color: .orange)
-            }
-            UsageOverviewView(overview: model.snapshot.usageOverview,
-                              hasLocalSource: model.settings.connections.contains { $0.localConsentedAt != nil && $0.localFolder != nil }) {
-                model.showOverview = false
-            }.disabled(!model.canChangeAccount)
-            HStack {
-                Text("내 계정").font(.title3.bold())
-                Spacer()
-                Text("계정별 한도 · 합산하지 않음").font(.caption).foregroundStyle(.secondary)
+            if !states.isEmpty {
+                Text("등록 \(states.count) · 관찰값 있음 \(states.filter { $0.lastSuccess != nil }.count) · 연결 확인 필요 \(states.filter { [.needsAuthentication, .failed, .unavailable].contains($0.status) }.count)")
+                    .font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    Text("내 계정").font(.title3.bold())
+                    Spacer()
+                    Text("계정별 한도 · 합산하지 않음").font(.caption).foregroundStyle(.secondary)
+                }
             }
             if states.isEmpty {
                 VStack(spacing: 16) {
@@ -122,21 +141,38 @@ struct SettingsView: View {
                     }
                 }
             }
-            Label("마지막으로 관찰한 값입니다. 리셋 시간이 지나도 사용량을 임의로 초기화하지 않습니다.", systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+            if !states.isEmpty {
+                Label("마지막으로 관찰한 값입니다. 리셋 시간이 지나도 사용량을 임의로 초기화하지 않습니다.", systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+            }
+            UsageOverviewView(overview: model.snapshot.usageOverview,
+                              hasLocalSource: model.settings.connections.contains { $0.localConsentedAt != nil && $0.localFolder != nil },
+                              compact: false) {
+                model.openLocalSetup()
+            }
         }
     }
-    private func summary(_ title: String, value: Int, symbol: String, color: Color) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 5) { Text(value.formatted()).font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit(); Text(title).font(.caption).foregroundStyle(.secondary) }
-            Spacer(minLength: 0)
-        }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(color.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
-    }
+}
+
+private struct EditorFocusRequest: Equatable {
+    let reveal: EditorReveal?
+    let ready: Bool
 }
 
 private struct ConnectionEditor: View {
     @EnvironmentObject var model: AppModel
     let id: ProviderID
+    let connectionID: String
+    let scrollProxy: ScrollViewProxy
+    let canFocus: Bool
+    @State private var initialized = false
+    private enum FocusTarget: Hashable { case directConsent, executable, secret, native, omp }
+    @FocusState private var keyboardFocus: FocusTarget?
+    @AccessibilityFocusState private var accessibilityFocus: FocusTarget?
+    @State private var localExpanded = false
+    @State private var disconnectTarget: String?
+    @State private var localDisconnectTarget: String?
+    @State private var localDisconnectName = ""
+    @State private var confirmLocalDisconnect = false
     @State private var secret = ""
     @State private var reveal = false
     @State private var consent = false
@@ -162,21 +198,33 @@ private struct ConnectionEditor: View {
                     .onSubmit { Task { await model.renameSelectedAccount() } }
                 if model.selectedConnectionID != nil { Button("이름 저장") { Task { await model.renameSelectedAccount() } } }
             }.disabled(model.busy || model.settingsCorrupt)
-            Text(model.selectedConnectionID == nil ? "새 계정은 로그인과 사용량 확인에 성공한 뒤 저장됩니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다." : "선택한 계정만 갱신·재로그인·삭제합니다. 계정별 한도는 합산하지 않습니다.").font(.caption).foregroundStyle(.secondary)
+            Text(model.selectedConnectionID == nil
+                 ? (model.isLocalOnlyDraft ? "원격 로그인 없이 폴더 선택·읽기 동의 후 저장합니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다." : "새 계정은 로그인과 사용량 확인에 성공한 뒤 저장됩니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다.")
+                 : "선택한 계정만 갱신·재로그인·삭제합니다. 계정별 한도는 합산하지 않습니다.")
+                .font(.caption).foregroundStyle(.secondary)
             Divider()
             DisclosureGroup(isExpanded: $loginExpanded) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(instructions).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Text(directInstructions).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     directLogin
                 }.padding(.top, 12)
             } label: { Label(model.connection(id).enabled ? "로그인 관리 · 재연결" : "로그인하여 연결", systemImage: "lock.shield").font(.headline) }
+                .id(anchor("login"))
                 .onChange(of: loginExpanded) { if !loginExpanded { model.cancelOAuth() } }
             Toggle("고급: 기존 CLI / 수동 세션 연결", isOn: $legacyEnabled).font(.caption).disabled(model.busy)
             if legacyEnabled {
-            Text(instructions).font(.caption).foregroundStyle(.secondary)
+            Text(legacyInstructions).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
             if id.isCLI {
                 Text("이미 설치·로그인한 도구의 선택적 읽기 전용 연결입니다. 자체 OAuth의 대체 방법으로 자동 설치하거나 실행하지 않습니다.").font(.caption).foregroundStyle(.secondary)
-                HStack { Button("실행 파일 선택") { executable = model.chooseFile(directory: false) }.accessibilityLabel("실행 파일 선택"); Text(executable?.path ?? "선택하지 않음").font(.caption).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled) }.disabled(model.busy)
+                HStack {
+                    Button("실행 파일 선택") { executable = model.chooseFile(directory: false) }
+                        .accessibilityLabel("실행 파일 선택")
+                        .focused($keyboardFocus, equals: .executable)
+                        .accessibilityFocused($accessibilityFocus, equals: .executable)
+                        .id(anchor("legacy"))
+                    Text(executable?.path ?? "선택하지 않음").font(.caption).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+                }.disabled(model.busy)
                 if id == .codex {
                     HStack {
                         Button("별도 CODEX_HOME 선택(선택 사항)") { codexHome = model.chooseFile(directory: true, codexHome: true) }
@@ -187,7 +235,13 @@ private struct ConnectionEditor: View {
                 }
             } else {
                 Label("세션은 사용량 조회보다 넓은 계정 권한을 가질 수 있습니다. 본인의 세션만 입력하세요. 앱 전용 Keychain에만 저장됩니다.", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
-                Group { if reveal { TextField(id == .windsurf ? "네 devin 필드 JSON" : "새 세션 값", text: $secret, axis: .vertical).lineLimit(2...7) } else { SecureField(id == .windsurf ? "네 devin 필드 JSON 붙여넣기" : "새 세션 값", text: $secret) } }.textFieldStyle(.roundedBorder)
+                Group {
+                    if reveal { TextField(secretPlaceholder, text: $secret, axis: .vertical).lineLimit(2...7) }
+                    else { SecureField(secretPlaceholder, text: $secret) }
+                }.textFieldStyle(.roundedBorder)
+                    .focused($keyboardFocus, equals: .secret)
+                    .accessibilityFocused($accessibilityFocus, equals: .secret)
+                    .accessibilityLabel(secretPlaceholder).id(anchor("legacy"))
                 Toggle("입력 내용 보기", isOn: $reveal).font(.caption)
             }
             if id == .claude && !model.organizations.isEmpty { Picker("Claude 조직", selection: $organization) { Text("조직 선택").tag(""); ForEach(model.organizations) { org in Text(org.name).tag(org.id) } } }
@@ -198,24 +252,53 @@ private struct ConnectionEditor: View {
             }
             }
             HStack {
-                Button("새로고침") { Task { await model.coordinator.refresh(only: model.connection(id).id) } }.disabled((!model.connection(id).enabled && model.connection(id).localConsentedAt == nil) || model.busy)
+                Button("새로고침") {
+                    let accountID = connectionID
+                    Task { await model.refreshAccount(accountID) }
+                }.disabled(refreshBlocked)
                 Spacer()
-                Button("계정 삭제", role: .destructive) { confirmDisconnect = true }.disabled(model.busy || model.selectedConnectionID == nil)
+                Button("계정 삭제", role: .destructive) {
+                    disconnectTarget = connectionID
+                    confirmDisconnect = true
+                }.disabled(model.busy || model.selectedConnectionID == nil || model.settingsCorrupt || model.terminating)
             }
             if let message = model.message { Text(message).font(.caption).foregroundStyle(.secondary).accessibilityLabel(message) }
             Divider()
             Toggle("메뉴 막대에 이 계정 고정", isOn: Binding(get: { model.settings.pinnedConnectionID == model.selectedConnectionID && model.selectedConnectionID != nil }, set: { model.settings.pinnedConnectionID = $0 ? model.selectedConnectionID : nil; model.persistPreferences() })).font(.callout).disabled(model.busy || model.selectedConnectionID == nil || model.settingsCorrupt)
             if id == .codex || id == .claude {
-                DisclosureGroup("로컬 기록 · 별도 읽기 동의") {
+                DisclosureGroup("로컬 기록 · 별도 읽기 동의", isExpanded: $localExpanded) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(id == .codex ? "~/.codex 폴더를 선택하세요. sessions와 archived_sessions의 가장 최근 세션 누적 카운터만 표시합니다. 계정/오늘/7일 총량이 아닙니다." : "~/.claude/projects 폴더를 선택하세요. 이 Mac의 assistant 기록을 오늘/최근 7일로 집계합니다. 삭제·누락된 기록은 알 수 없습니다.").font(.caption).foregroundStyle(.secondary)
-                    Button("\(id.title) 로그 폴더 선택 및 읽기 동의") { Task { await model.connectLocal(id) } }.disabled(model.settingsCorrupt || model.busy)
+                    Button("\(id.title) 로그 폴더 선택 및 읽기 동의") { Task { await model.connectLocal(id) } }
+                        .disabled(model.settingsCorrupt || model.busy || model.terminating)
+                        .focused($keyboardFocus, equals: .native)
+                        .accessibilityFocused($accessibilityFocus, equals: .native).id(anchor("native"))
                     Divider()
                     Text("OMP: ~/.omp/agent/sessions 폴더를 선택하세요. \(id == .codex ? "openai-codex" : "anthropic") 요청만 최근 세션·오늘·최근 7일로 집계합니다. 다른 공급자의 사용량은 섞지 않습니다.").font(.caption).foregroundStyle(.secondary)
-                    Button("OMP 세션 폴더 선택 및 읽기 동의") { Task { await model.connectLocal(id, source: .omp) } }.disabled(model.settingsCorrupt || model.busy)
+                    Button("OMP 세션 폴더 선택 및 읽기 동의") { Task { await model.connectLocal(id, source: .omp) } }
+                        .disabled(model.settingsCorrupt || model.busy || model.terminating)
+                        .focused($keyboardFocus, equals: .omp)
+                        .accessibilityFocused($accessibilityFocus, equals: .omp).id(anchor("omp"))
                     if let folder = model.connection(id).localFolder {
                         Text("선택한 기록: " + (model.connection(id).localSource == .omp ? "OMP" : id.title)).font(.caption.weight(.medium))
                         Text(folder.path).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    if model.connection(id).localConsentedAt != nil || model.connection(id).localFolder != nil {
+                        Button("로컬 기록 연결 해제", role: .destructive) {
+                            localDisconnectTarget = connectionID
+                            localDisconnectName = model.connection(id).accountName
+                            confirmLocalDisconnect = true
+                        }.disabled(model.busy || model.settingsCorrupt || model.terminating)
+                    }
+                    if model.localCleanupAccountID == connectionID {
+                        if model.busy {
+                            HStack { ProgressView().controlSize(.small); Text("읽기 중단 및 표시 정리 중").font(.caption) }
+                        } else {
+                            Button("표시 정리 다시 시도") {
+                                let accountID = connectionID
+                                Task { await model.disconnectLocal(accountID) }
+                            }.disabled(model.settingsCorrupt || model.terminating)
+                        }
                     }
                     Text("선택하면 기존 로컬 기록 연결을 교체합니다. 이 Mac의 기록이며 로그인한 원격 계정의 총량이 아닙니다. 웹 연결 없이도 사용할 수 있고, 원본 대화·인증정보는 저장하거나 전송하지 않습니다.").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.top, 10)
@@ -223,9 +306,35 @@ private struct ConnectionEditor: View {
             }
         }.padding(24).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
         .tint(id.accent)
-        .onAppear { let connection = model.connection(id); executable = connection.executable; codexHome = connection.codexHome; organization = connection.claudeOrganization ?? ""; legacyEnabled = false; loginExpanded = !connection.enabled }
-        .onDisappear { model.cancelOAuth() }
-        .confirmationDialog("이 계정의 로그인과 별도로 동의한 로컬 기록 표시를 삭제할까요? 다른 계정, CLI 로그인과 원본 기록은 유지됩니다.", isPresented: $confirmDisconnect) { Button("이 계정 삭제", role: .destructive) { if let accountID = model.selectedConnectionID { Task { await model.disconnect(accountID) } } } }
+        .onAppear {
+            guard !initialized else { return }
+            let connection = model.connection(id)
+            executable = connection.executable
+            codexHome = connection.codexHome
+            organization = connection.claudeOrganization ?? ""
+            legacyEnabled = false
+            loginExpanded = !connection.enabled && !model.isLocalOnlyDraft
+            initialized = true
+        }
+        .task(id: EditorFocusRequest(reveal: model.editorReveal, ready: initialized && canFocus && !model.busy)) {
+            await applyReveal()
+        }
+        .confirmationDialog("이 계정의 로그인과 별도로 동의한 로컬 기록 표시를 삭제할까요? 다른 계정, CLI 로그인과 원본 기록은 유지됩니다.", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+            Button("이 계정 삭제", role: .destructive) {
+                guard let accountID = disconnectTarget else { return }
+                Task { await model.disconnect(accountID) }
+            }
+            Button("취소", role: .cancel) {}
+        }
+        .confirmationDialog("\(localDisconnectName)의 로컬 기록 연결을 해제할까요?", isPresented: $confirmLocalDisconnect, titleVisibility: .visible) {
+            Button("로컬 기록 연결 해제", role: .destructive) {
+                guard let accountID = localDisconnectTarget else { return }
+                Task { await model.disconnectLocal(accountID) }
+            }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("이 계정의 로컬 읽기 동의와 표시만 제거합니다. 원격 로그인·한도, 계정 이름, 메뉴 고정, 원본 파일과 다른 계정은 유지됩니다. 같은 폴더를 읽도록 동의한 다른 계정의 집계는 남을 수 있습니다. 로컬 전용 계정도 삭제하지 않습니다.")
+        }
     }
     private var directLogin: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -236,6 +345,9 @@ private struct ConnectionEditor: View {
                 Text("추가할 OpenAI 계정을 브라우저에서 선택하세요. 기존 계정으로 자동 로그인되면 OpenAI에서 로그아웃한 뒤 다른 계정으로 다시 진행하세요. 이미 저장한 AI Limit 연결은 유지됩니다.").font(.caption).foregroundStyle(.secondary)
             }
             Toggle("위 서비스별 제약과 비공식 연동 위험을 이해하고 로그인·사용량 조회에 동의합니다.", isOn: $oauthConsent).font(.caption).disabled(model.busy)
+                .focused($keyboardFocus, equals: .directConsent)
+                .accessibilityFocused($accessibilityFocus, equals: .directConsent)
+                .id(anchor("direct"))
             HStack {
                 Button(id.title + (model.connection(id).enabled ? " 재로그인" : " 로그인")) { model.startDirectLogin(id) }.buttonStyle(.borderedProminent).disabled(!oauthConsent || model.busy || model.settingsCorrupt)
                 if model.oauthProgress != nil { Button("인증 취소") { model.cancelOAuth() }.disabled(!model.canCancelOAuth) }
@@ -251,7 +363,7 @@ private struct ConnectionEditor: View {
             }
         }.padding(16).background(id.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
     }
-    private var instructions: String {
+    private var directInstructions: String {
         switch id {
         case .codex: "OpenAI 계정으로 브라우저에서 로그인하고 Codex 구독 한도·리셋·제공된 크레딧을 직접 조회합니다. Codex 설치가 필요하지 않습니다. ChatGPT 일반 채팅 한도와는 다릅니다."
         case .claude: "Claude 계정의 5시간·주간·모델별 사용량을 조회합니다. 주의: Anthropic은 타사 앱의 Claude.ai 로그인 제공을 명시적으로 제한합니다. 이 비공식 연결은 공식 허가가 아니며 접근 차단 위험이 있습니다. 웹 세션에서만 제공되는 추가 결제 정보는 OAuth 조회와 다를 수 있습니다."
@@ -263,5 +375,252 @@ private struct ConnectionEditor: View {
         case .windsurf: "Devin 브라우저 로그인 후 같은 세션으로 Codeium 계열 일간·주간 잔여율을 조회합니다. Windsurf 설치가 필요하지 않습니다. 기존 Windsurf 계정의 이전·조직 상태에 따라 이 인증 경로를 사용할 수 없으며, Devin 클라우드 작업 잔액 조회가 아닙니다."
         case .perplexity: "AI Limit의 격리된 웹 창에서 직접 로그인하여 크레딧 잔액·사용액·갱신일을 조회합니다. OAuth가 아닌 웹 세션 인증입니다. Google/Apple의 내장 브라우저 제한, 기업 SSO 또는 Cloudflare로 연결이 거부될 수 있습니다. 크레딧은 검색 횟수·토큰과 다릅니다."
         }
+    }
+    private func anchor(_ section: String) -> String { "\(connectionID)-\(section)" }
+    private var refreshBlocked: Bool {
+        let connection = model.connection(id)
+        let state = model.snapshot.providers.first { $0.connectionID == connectionID }
+        return (!connection.enabled && connection.localConsentedAt == nil)
+            || model.busy || model.terminating || model.settingsCorrupt
+            || state?.status == .loading || (state?.retryAfter.map { $0 > Date() } ?? false)
+    }
+
+    @MainActor private func applyReveal() async {
+        guard initialized, canFocus, !model.busy,
+              let request = model.editorReveal, request.connectionID == connectionID else { return }
+        let target: FocusTarget
+        let sectionAnchor: String
+        switch request.section {
+        case .login:
+            let connection = model.connection(id)
+            if connection.enabled && connection.directAuthentication != true {
+                legacyEnabled = true
+                target = id.isCLI ? .executable : .secret
+                sectionAnchor = "legacy"
+            } else {
+                loginExpanded = true
+                target = .directConsent
+                sectionAnchor = "direct"
+            }
+        case .local(let source):
+            localExpanded = true
+            target = source == .omp ? .omp : .native
+            sectionAnchor = source == .omp ? "omp" : "native"
+        }
+        // Let disclosure contents enter the hierarchy before scrolling or focusing.
+        await Task.yield()
+        guard !Task.isCancelled, model.editorReveal?.id == request.id else { return }
+        scrollProxy.scrollTo(anchor(sectionAnchor), anchor: .center)
+        await Task.yield()
+        guard !Task.isCancelled, model.editorReveal?.id == request.id,
+              model.connection(id).id == connectionID else { return }
+        keyboardFocus = target
+        accessibilityFocus = target
+        model.consumeEditorReveal(request.id)
+    }
+
+    private var secretPlaceholder: String {
+        switch id {
+        case .claude: "sessionKey 값 또는 sessionKey를 포함한 Cookie header"
+        case .cursor: "usage-summary 요청의 Cookie header"
+        case .windsurf: "정확히 네 devin 필드의 JSON"
+        case .perplexity: "authjs / next-auth session Cookie header"
+        case .grok: "Grok CLI의 key bearer 값만"
+        case .codex, .antigravity, .copilot, .kiro: "CLI 연결에는 세션 입력이 필요하지 않습니다"
+        }
+    }
+
+    private var legacyInstructions: String {
+        switch id {
+        case .codex:
+            "Codex CLI를 설치하고 Terminal에서 개인 구독 계정으로 로그인한 뒤 codex 실행 파일을 선택하세요. API 키 로그인은 개인 구독 한도 조회에 사용할 수 없습니다. 별도 로그인 저장소를 쓰는 경우에만 CODEX_HOME 폴더를 선택하세요. 앱은 로그인 명령을 실행하지 않고 app-server의 계정·한도만 읽습니다."
+        case .claude:
+            "claude.ai/settings/usage에서 본인 계정으로 로그인한 뒤 개발자 도구 Network의 usage 요청에서 sessionKey 값 또는 이를 포함한 Cookie header를 복사하세요. API 키와 Claude Code OAuth(sk-ant-oat) 토큰은 입력하지 마세요. 여러 조직이 있으면 연결 테스트 후 원하는 조직을 직접 선택하세요. 이 비공식 방식도 Anthropic의 타사 세션 중개 허가를 의미하지 않습니다."
+        case .antigravity:
+            "Antigravity CLI agy 1.1.11 이상을 설치하고 직접 로그인한 뒤 agy 실행 파일을 선택하세요. 앱은 버전과 /usage JSON 보고서만 조회하며 설치·로그인을 실행하지 않습니다. 이 CLI 방식에는 직접 Google 로그인용 antigravity-oauth.json 설정 파일이 필요하지 않습니다."
+        case .cursor:
+            "cursor.com/dashboard에서 본인 계정으로 로그인한 뒤 개발자 도구 Network의 usage-summary 요청에서 Cookie header 전체를 복사하세요. 이름=값 형태의 Cookie를 입력하며 토큰 값만 입력하지 마세요. Cursor 직접 로그인 승인과는 별도의 수동 세션 방식입니다."
+        case .copilot:
+            "GitHub CLI를 설치하고 Terminal에서 gh auth login --hostname github.com으로 본인 계정에 로그인한 뒤 gh 실행 파일을 선택하세요. 앱은 github.com의 Copilot 사용량을 gh api로 조회할 뿐 CLI 로그인을 실행하거나 gh auth token으로 토큰을 추출하지 않습니다."
+        case .windsurf:
+            "windsurf.com에 본인 계정으로 로그인한 뒤 개발자 도구 Application/Storage에서 devin_session_token, devin_auth1_token, devin_account_id, devin_primary_org_id를 직접 복사하세요. 정확히 이 네 필드만 가진 JSON으로 입력하고 모든 값은 비어 있지 않은 문자열이어야 합니다. 여러 줄은 ‘입력 내용 보기’를 켜서 입력할 수 있습니다. Cookie header나 파일 전체는 입력하지 마세요."
+        case .perplexity:
+            "www.perplexity.ai/account/usage의 본인 사용량 요청을 개발자 도구 Network에서 찾아 Cookie header를 복사하세요. __Secure-authjs.session-token, authjs.session-token, __Secure-next-auth.session-token, next-auth.session-token 중 지원되는 family가 필요합니다. .0, .1 등의 조각은 0부터 누락 없이 모두 포함하세요. 이름 없는 bare token은 받지 않으며 여러 family 중 첫 완전한 family만 사용합니다."
+        case .grok:
+            "직접 grok login을 완료한 뒤 본인의 ~/.grok/auth.json에서 https://auth.x.ai::<client-id> 항목의 key bearer 값만 복사하세요. 파일 전체, refresh_token, xai- API 키, Cookie는 입력하지 마세요. 앱은 이 파일을 읽거나 갱신하지 않으며 만료되면 사용자가 로그인 후 새 값을 넣어야 합니다."
+        case .kiro:
+            "Kiro CLI를 설치하고 직접 로그인한 뒤 kiro-cli 실행 파일을 선택하세요. 앱은 chat --no-interactive /usage만 실행하며 로그인 파일이나 credential DB를 읽지 않습니다. 별도의 직접 AWS Builder ID 기기 인증과 혼동하지 마세요."
+        }
+    }
+}
+
+private struct DetailRecoveryView: View {
+    @EnvironmentObject var model: AppModel
+    let state: ProviderState
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let status = UsageFormat.connectionStatusPresentation(state.status)
+            let backoff = state.retryAfter.map { $0 > context.date } ?? false
+            VStack(alignment: .leading, spacing: 10) {
+                Label(status.label, systemImage: status.symbol).font(.headline)
+                if backoff, let retry = state.retryAfter {
+                    Text("다음 조회 가능: \(retry.formatted(date: .abbreviated, time: .standard))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let message = state.message { Text(message).font(.callout).foregroundStyle(.secondary) }
+                HStack {
+                    switch state.status {
+                    case .needsAuthentication:
+                        Button(authenticationActionTitle) { reveal(.login) }
+                            .disabled(!canReveal)
+                    case .failed:
+                        refreshButton("이 계정 다시 조회", blocked: backoff)
+                        Button("연결 설정") { reveal(.login) }.disabled(!canReveal)
+                    case .unavailable:
+                        Link("서비스 열기", destination: state.provider.dashboard)
+                        Button("연결 설정") { reveal(.login) }.disabled(!canReveal)
+                        refreshButton("이 계정 다시 조회", blocked: backoff)
+                    case .loading:
+                        ProgressView().controlSize(.small)
+                        Text("사용량 조회 중").font(.callout)
+                    case .ready:
+                        if UsageFormat.observationIssue(state, at: context.date) != nil {
+                            refreshButton("이 계정 새로고침", blocked: backoff)
+                        } else {
+                            Button("연결 설정") { reveal(.login) }.disabled(!canReveal)
+                        }
+                    case .disconnected:
+                        Button("구독 한도 연결") { reveal(.login) }.disabled(!canReveal)
+                        if state.provider == .codex || state.provider == .claude {
+                            Button("로컬 기록 설정") {
+                                let source = model.settings.connections.first { $0.id == state.connectionID }?.localSource ?? .native
+                                reveal(.local(source))
+                            }.disabled(!canReveal)
+                        }
+                    }
+                }.buttonStyle(.bordered).controlSize(.small)
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    private var canReveal: Bool { model.canChangeAccount && !model.settingsCorrupt && !model.terminating }
+    private var authenticationActionTitle: String {
+        let connection = model.settings.connections.first { $0.id == state.connectionID }
+        if connection?.directAuthentication == true { return "다시 로그인 안내" }
+        return state.provider.isCLI ? "CLI 로그인 확인 안내" : "세션 교체 입력"
+    }
+    private func reveal(_ section: EditorSection) {
+        let accountID = state.connectionID
+        model.revealEditor(accountID: accountID, section: section)
+    }
+    private func refreshButton(_ title: String, blocked: Bool) -> some View {
+        Button(title) {
+            let accountID = state.connectionID
+            Task { await model.refreshAccount(accountID) }
+        }.disabled(blocked || model.busy || model.settingsCorrupt || model.terminating)
+    }
+}
+
+private struct LocalSetupSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var provider: ProviderID?
+    @State private var source: LocalTokenSource = .native
+    @State private var accountID = ""
+    @State private var confirmDiscard = false
+    @State private var selectionError: String?
+
+    private var accounts: [Connection] {
+        model.settings.connections.filter { $0.provider == provider }
+    }
+    private var canContinue: Bool {
+        provider != nil && model.canChangeAccount && !model.settingsCorrupt && !model.terminating
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("로컬 기록 연결").font(.title2.bold())
+            Text("서비스와 출처, 대상 계정을 선택하세요. 여기서는 선택만 하며 로그인·폴더 읽기는 시작하지 않습니다.")
+                .font(.callout).foregroundStyle(.secondary)
+            Picker("서비스", selection: $provider) {
+                Text("서비스 선택").tag(Optional<ProviderID>.none)
+                Text("Codex").tag(Optional(ProviderID.codex))
+                Text("Claude").tag(Optional(ProviderID.claude))
+            }.onChange(of: provider) { accountID = ""; selectionError = nil }
+            Picker("기록 출처", selection: $source) {
+                Text("서비스 기본 기록").tag(LocalTokenSource.native)
+                Text("OMP 기록").tag(LocalTokenSource.omp)
+            }
+            Text(sourceDescription).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Picker("대상 계정", selection: $accountID) {
+                Text("새 로컬 전용 계정").tag("")
+                ForEach(accounts) { account in Text(account.accountName).tag(account.id) }
+            }.disabled(provider == nil)
+            Text("한 계정에는 로컬 출처 하나만 연결합니다. 기존 출처 교체도 다음 화면에서 폴더 선택·읽기 동의를 해야 적용됩니다.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let selectionError { Text(selectionError).font(.caption).foregroundStyle(.orange) }
+            HStack {
+                Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("설정으로 계속") {
+                    let sameAccount = !accountID.isEmpty && accountID == model.selectedConnectionID
+                    if model.hasUnsavedAccountName && !sameAccount { confirmDiscard = true }
+                    else { finish() }
+                }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!canContinue)
+            }
+        }.padding(24).frame(width: 490)
+            .confirmationDialog("미저장 계정 이름을 어떻게 할까요?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("변경 버리고 이동", role: .destructive) { finish() }
+                Button("계속 편집", role: .cancel) { dismiss() }
+            } message: {
+                Text("현재 입력한 계정 이름은 자동 저장하지 않습니다. 계속 편집하면 원래 계정과 입력 내용을 유지합니다.")
+            }
+    }
+    private var sourceDescription: String {
+        if source == .omp {
+            return "OMP의 선택 서비스 기록만 집계합니다. 주·월 토큰과 환산액에 사용할 수 있으며 다른 공급자의 기록은 섞지 않습니다."
+        }
+        if provider == .codex {
+            return "Codex 기본 기록은 최근 로컬 세션의 누적 카운터입니다. 전체 계정 총량이 아니며 주·월 집계에서는 제외합니다. 주·월 집계에는 OMP 기록을 선택하세요."
+        }
+        if provider == .claude {
+            return "Claude 기본 기록은 이 Mac에 남은 assistant 기록을 집계합니다. 삭제되거나 누락된 기록은 알 수 없으며 원격 계정 총량이 아닙니다."
+        }
+        return "Codex 기본 기록은 최근 세션 누적이며 주·월 집계에서 제외합니다. OMP 기록은 주·월 집계에 사용할 수 있습니다."
+    }
+    private func finish() {
+        guard canContinue, let provider else { return }
+        if !model.finishLocalSetup(provider: provider, accountID: accountID.isEmpty ? nil : accountID, source: source) {
+            selectionError = "선택한 계정으로 이동할 수 없습니다. 계정과 진행 중 작업을 확인하세요."
+        }
+    }
+}
+
+private struct WidgetHelpSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("위젯 추가 및 공유 안내").font(.title2.bold())
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Label(model.widgetSharingStatusText, systemImage: "externaldrive.badge.checkmark")
+                        .font(.headline).accessibilityLabel("공유 저장 상태: " + model.widgetSharingStatusText)
+                    Text("이 상태는 파일 저장 결과입니다. 위젯 설치·등록·화면 표시 성공을 뜻하지 않습니다.")
+                    Divider()
+                    Text("위젯 추가 방법").font(.headline)
+                    Text("1. AI Limit 앱을 한 번 실행합니다.\n2. 데스크톱을 보조 클릭하고 ‘위젯 편집’을 엽니다.\n3. AI Limit를 찾아 원하는 크기를 추가합니다.\n4. 추가한 위젯을 편집하여 표시할 계정을 선택합니다.")
+                    Divider()
+                    Text("공유와 갱신의 제한").font(.headline)
+                    Text("개발 빌드에서는 앱과 위젯을 동일한 Apple Team과 App Group으로 올바르게 서명해야 합니다. 위젯은 앱 내부 fallback 파일을 읽지 않습니다. 앱 내부에서만 저장되는 경우 Xcode의 Team·App Group 및 저장 권한을 확인하세요.")
+                    Text("앱을 종료하면 백그라운드 수집도 중단됩니다. WidgetKit의 실제 갱신 시점은 시스템 예산에 따르므로 매분·즉시·정확히 15분마다 갱신된다고 보장하지 않습니다. 갱신 요청과 화면 반영은 다릅니다.")
+                }.font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            HStack { Spacer(); Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction) }
+        }.padding(24).frame(width: 520, height: 510)
     }
 }

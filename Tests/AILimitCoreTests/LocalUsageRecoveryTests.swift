@@ -28,6 +28,77 @@ final class LocalUsageRecoveryTests: XCTestCase {
         return result
     }
 
+    func testClaudeFutureUsageBecomesEligibleWithoutFileChanges() async throws {
+        let root = try directory()
+        let past = ISO8601DateFormatter().date(from: "2026-10-12T11:00:00Z")!
+        let future = past.addingTimeInterval(2 * 3600)
+        let baseline = line("past", output: 1).replacingOccurrences(of: "T12:", with: "T11:")
+        let later = line("future", output: 990).replacingOccurrences(of: "T12:", with: "T13:")
+        try Data((baseline + later).utf8).write(to: root.appendingPathComponent("usage.jsonl"))
+        let reader = LocalUsageReader()
+        for (cutoff, total, observed) in [(past.addingTimeInterval(3600), 11, past), (future, 1011, future), (future.addingTimeInterval(1), 1011, future)] {
+            let result = await reader.scan(accountID: "local", provider: .claude, root: root, now: cutoff, calendar: calendar)
+            XCTAssertEqual(result.summaries.map(\.counters.total), [Int64(total), Int64(total)])
+            XCTAssertEqual(result.summaries.map(\.observedAt), [observed, observed])
+            XCTAssertTrue(result.summaries.allSatisfy { !$0.isPartial })
+            XCTAssertNil(result.message)
+            let overview = try XCTUnwrap(LocalUsageOverview.aggregate([try XCTUnwrap(result.overviewFacts)], now: cutoff, calendar: calendar))
+            XCTAssertEqual(overview.periods.first?.tokens, Int64(total))
+            XCTAssertFalse(overview.isPartial)
+        }
+    }
+
+    func testClaudeFutureRevisionsAndMalformedRowsDoNotPoisonObservedUsage() async throws {
+        let future = ISO8601DateFormatter().date(from: "2026-10-12T13:00:00Z")!
+        let baseline = line("same", output: 1).replacingOccurrences(of: "T12:", with: "T11:")
+        let revisions = [
+            (line("same", output: 990), false),
+            (line("same", output: 990) + line("same", output: 991), true),
+            (line("incomplete", output: 0, complete: false), true),
+            (line("same", output: -1), true),
+            (line("same", output: 990).replacingOccurrences(of: "\"requestId\":\"same\",", with: ""), true)
+        ]
+        for (revision, isPartial) in revisions {
+            let root = try directory()
+            try Data((baseline + revision.replacingOccurrences(of: "T12:", with: "T13:")).utf8).write(to: root.appendingPathComponent("usage.jsonl"))
+            let reader = LocalUsageReader()
+            let observed = await reader.scan(accountID: "local", provider: .claude, root: root, now: future.addingTimeInterval(-3600), calendar: calendar)
+            XCTAssertEqual(observed.summaries.map(\.counters.total), [11, 11])
+            XCTAssertTrue(observed.summaries.allSatisfy { !$0.isPartial })
+            XCTAssertNil(observed.message)
+            let overview = try XCTUnwrap(LocalUsageOverview.aggregate([try XCTUnwrap(observed.overviewFacts)], now: future.addingTimeInterval(-3600), calendar: calendar))
+            XCTAssertEqual(overview.periods.first?.tokens, 11)
+            XCTAssertFalse(overview.isPartial)
+            // Once eligible, a genuine partial scan still retains the complete result.
+            let eligible = await reader.scan(accountID: "local", provider: .claude, root: root, now: future, calendar: calendar)
+            XCTAssertEqual(eligible.summaries.map(\.counters.total), isPartial ? [11, 11] : [1000, 1000])
+            XCTAssertEqual(eligible.summaries.map(\.observedAt), isPartial ? observed.summaries.map(\.observedAt) : [future, future])
+            XCTAssertTrue(eligible.summaries.allSatisfy { $0.isPartial == isPartial })
+            XCTAssertEqual(eligible.message != nil, isPartial)
+        }
+    }
+
+    func testCodexLatestSessionUsesObservationCutoffWithCachedRows() async throws {
+        let root = try directory()
+        let sessions = root.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        for (id, hour, total) in [("past", 11, 11), ("future", 13, 1000)] {
+            let text = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"\(id)\"}}\n"
+                + "{\"type\":\"event_msg\",\"timestamp\":\"2026-10-12T\(hour):00:00Z\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"total_tokens\":\(total)}}}}\n"
+            try Data(text.utf8).write(to: sessions.appendingPathComponent("\(id).jsonl"))
+        }
+        let reader = LocalUsageReader()
+        for (hour, total, observedHour) in [(12, 11, 11), (13, 1000, 13), (14, 1000, 13)] {
+            let cutoff = ISO8601DateFormatter().date(from: "2026-10-12T\(hour):00:00Z")!
+            let result = await reader.scan(accountID: "local", provider: .codex, root: root, now: cutoff, calendar: calendar)
+            XCTAssertEqual(result.summaries.map(\.scope), ["localSession"])
+            XCTAssertEqual(result.summaries.first?.counters.total, Int64(total))
+            XCTAssertEqual(result.summaries.first?.observedAt, ISO8601DateFormatter().date(from: "2026-10-12T\(observedHour):00:00Z"))
+            XCTAssertFalse(result.summaries.first?.isPartial ?? true)
+            XCTAssertNil(result.message)
+        }
+    }
+
     func testCompletedStreamResolvesPartialAndReplacesPreviousSummary() async throws {
         let root = try directory()
         let file = root.appendingPathComponent("usage.jsonl")

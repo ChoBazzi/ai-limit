@@ -24,13 +24,17 @@ struct AILimitApp: App {
         Window("AI Limit · 연결과 사용량", id: "settings") {
             SettingsView().environmentObject(model).preferredColorScheme(model.colorScheme)
                 .onOpenURL { url in
+                    model.showingWidgetHelp = false
+                    model.showingLocalSetup = false
                     model.handle(url)
                     Task { await model.coordinator.refresh() }
                 }
                 .onAppear {
+                    guard !model.showingWidgetHelp, !model.showingLocalSetup else { return }
                     Task { await model.coordinator.refresh() }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+                    guard !model.showingWidgetHelp, !model.showingLocalSetup else { return }
                     Task { await model.coordinator.refresh() }
                 }
         }.defaultSize(width: 1080, height: 760).windowResizability(.contentMinSize)
@@ -42,6 +46,10 @@ final class AILimitAppDelegate: NSObject, NSApplicationDelegate {
     // Own the model before any window/menu appears, including background launches.
     let model = AppModel()
     private var terminating = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        model.attachApplication(NSApplication.shared)
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating else { return .terminateLater }
@@ -57,20 +65,17 @@ final class AILimitAppDelegate: NSObject, NSApplicationDelegate {
 struct MenuPanel: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
         let accounts = model.snapshot.orderedProviders()
         VStack(spacing: 0) {
             HStack {
                 Image(systemName: "gauge.with.dots.needle.67percent").symbolRenderingMode(.hierarchical).foregroundStyle(.indigo).font(.title2)
-                VStack(alignment: .leading, spacing: 2) { Text("AI Limit").font(.headline); Text("기간별 남은 한도 · 로컬 토큰").font(.caption2).foregroundStyle(.secondary) }
+                VStack(alignment: .leading, spacing: 2) { Text("AI Limit").font(.headline); Text("계정별 남은 한도").font(.caption2).foregroundStyle(.secondary) }
                 Spacer()
                 Button { Task { await model.coordinator.refresh() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.plain).help("전체 새로고침").accessibilityLabel("전체 새로고침")
                 Button { model.showOverview = true; openSettings() } label: { Image(systemName: "square.grid.2x2") }.buttonStyle(.plain).help("사용량 대시보드").accessibilityLabel("사용량 대시보드").disabled(!model.canChangeAccount)
             }.padding(12)
-            UsageOverviewView(overview: model.snapshot.usageOverview,
-                              hasLocalSource: model.settings.connections.contains { $0.localConsentedAt != nil && $0.localFolder != nil }) {
-                model.showOverview = false; openSettings()
-            }.disabled(!model.canChangeAccount).padding(.horizontal, 10).padding(.bottom, 10)
             Divider()
             ScrollView {
                 VStack(spacing: 8) {
@@ -99,10 +104,25 @@ struct MenuPanel: View {
                     if let warning = model.sharingMessage { Label(warning, systemImage: "exclamationmark.shield").font(.caption).foregroundStyle(.secondary) }
                 }.padding(10)
             }.frame(height: model.snapshot.providers.isEmpty ? 280 : 590)
+            UsageOverviewView(overview: model.snapshot.usageOverview,
+                              hasLocalSource: model.settings.connections.contains { $0.localConsentedAt != nil && $0.localFolder != nil },
+                              compact: true) {
+                model.openLocalSetup(); openSettings()
+            }.disabled(!model.canChangeAccount || model.settingsCorrupt)
+                .padding(.horizontal, 10).padding(.vertical, 8)
             Divider()
-            HStack { Text("읽기 전용 · 1분 주기").font(.caption).foregroundStyle(.secondary); Spacer(); Button("종료") { NSApp.terminate(nil) }.buttonStyle(.plain) }.padding(10)
+            HStack {
+                Text("읽기 전용 · 1분 주기").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("위젯 안내") { model.showingLocalSetup = false; model.showingWidgetHelp = true; openSettings() }.buttonStyle(.plain)
+                Button("종료") { NSApp.terminate(nil) }.buttonStyle(.plain)
+            }.padding(10)
         }.frame(width: 740).frame(maxHeight: 800)
             .task { await model.coordinator.refresh() }
     }
-    private func openSettings() { openWindow(id: "settings"); NSApp.activate(ignoringOtherApps: true) }
+    private func openSettings() {
+        dismiss()
+        openWindow(id: "settings")
+        NSApp.activate(ignoringOtherApps: true)
+    }
 }

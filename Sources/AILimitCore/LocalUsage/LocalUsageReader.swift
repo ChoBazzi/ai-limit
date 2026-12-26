@@ -24,6 +24,7 @@ public actor LocalUsageReader {
         let identity: String; let size: Int; let modified: Date
         var records: [Record] = []
         var partial = false
+        var partialAt: Date?
         var offset: UInt64 = 0
         var buffer = Data()
         var discardingLine = false
@@ -122,10 +123,19 @@ public actor LocalUsageReader {
                                         file.parentSession = json["parentSession"].string
                                         if !json["parentSession"].isNull && (file.parentSession?.isEmpty != false) { file.partial = true }
                                     } else if source == .native, provider == .codex, json["type"].string == "session_meta" { file.session = json["payload"]["id"].string }
-                                    let record = try source == .omp ? decodeOMP(json, provider: provider, session: file.session) : decode(json, provider: provider, session: file.session)
-                                    if let record {
-                                        file.records.append(record)
-                                        if record.isPartial { file.partial = true }
+                                    do {
+                                        if let record = try source == .omp ? decodeOMP(json, provider: provider, session: file.session) : decode(json, provider: provider, session: file.session) {
+                                            file.records.append(record)
+                                        }
+                                    } catch {
+                                        let at: Date?
+                                        if source == .omp, json["timestamp"].isNull {
+                                            at = (try? json["message"]["timestamp"].integer()).map { Date(timeIntervalSince1970: Double($0) / 1000) }
+                                        } else if source == .native || json["timestamp"].string?.contains("T") == true {
+                                            at = json["timestamp"].date
+                                        } else { at = nil }
+                                        if let at { file.partialAt = min(file.partialAt ?? at, at) }
+                                        else { file.partial = true }
                                     }
                                 } catch { file.partial = true }
                             }
@@ -161,11 +171,13 @@ public actor LocalUsageReader {
         }
         // Include earlier batches, but never records not visited in this traversal.
         for (url, file) in cache where traversal.visited.contains(url) {
-            records.append(contentsOf: file.records)
-            partial = partial || file.partial || !file.finished
+            // Cache future rows, but do not let them affect this observation.
+            records.append(contentsOf: file.records.lazy.filter { $0.at <= now })
+            partial = partial || file.partial || !file.finished || file.partialAt.map { $0 <= now } == true
         }
         let denied = traversal.denied
         partial = partial || denied || traversal.partial
+        partial = partial || records.contains(where: \.isPartial)
         if source == .omp {
             // Lineage can name a session ID or an opaque path. Only already-scanned
             // headers/files can resolve it; never follow a parent outside consent.
