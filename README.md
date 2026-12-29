@@ -111,7 +111,7 @@ xcrun notarytool store-credentials "ai-limit-notary"
 bash scripts/build-release.sh <Team ID> "ai-limit-notary"
 ```
 
-결과는 `.build/release`에 저장됩니다. 버전은 `App/Info.plist`와 `WidgetExtension/Info.plist`의 `CFBundleShortVersionString`을 함께 올리고 같은 번호의 `v0.0.0` 태그로 릴리스를 만드세요. **업데이트 확인**이 이 태그를 읽습니다.
+결과는 `.build/release`에 저장됩니다. 버전은 `App/Info.plist`와 `WidgetExtension/Info.plist`의 `CFBundleShortVersionString`을 함께 올리고 같은 번호의 `v0.0.0` 태그로 릴리스를 만드세요. **업데이트 확인**이 이 태그를 읽습니다. push와 PR에서는 GitHub Actions가 서명 없는 빌드와 전체 테스트를 실행합니다.
 
 ## 연결 가능한 서비스
 
