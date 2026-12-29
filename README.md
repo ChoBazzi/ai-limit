@@ -15,6 +15,11 @@ macOS 14 이상에서 개인 AI 구독과 코딩 도구의 **보고된 사용량
 ```sh
 env DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 
+# 앱 상태 흐름 테스트. 앱을 실행하지 않고 가짜 저장소·네트워크만 사용합니다.
+env DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+  xcodebuild test -project AILimit.xcodeproj -scheme AILimit \
+  -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+
 env DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   xcodebuild -project AILimit.xcodeproj -scheme AILimit \
   -configuration Debug -destination 'platform=macOS' \
@@ -95,6 +100,18 @@ Dock 아이콘 대신 메뉴 막대의 **반짝임 아이콘** 또는 고정 계
 앱은 외부 CLI 실행을 위해 sandbox를 사용하지 않습니다. 확장만 sandbox를 사용하며 Shared 모듈만 링크합니다. App Store 배포용 구성이 아닙니다. 직접 외부 배포에는 별도의 적합한 Apple 배포 서명/공증 절차가 필요합니다. 로컬 자체 서명 인증서는 Apple Team의 App Group 접근 검증을 대신하지 않습니다.
 
 설정의 **위젯 추가 및 공유 안내** 또는 메뉴의 **위젯 안내**는 연결 유무와 관계없이 열 수 있습니다. 마지막 저장 결과를 **공유 저장 성공 / 앱 내부에만 저장됨 / 저장 실패**로 구분하며, 아직 저장 결과가 없으면 경로 접근 여부만 안내합니다. App Group이 없으면 앱 내부 fallback에 저장하지만 확장은 이 경로를 읽지 않습니다. 공유 저장 성공도 실제 WidgetKit 등록이나 즉시 갱신을 보증하지 않습니다.
+
+## 배포 빌드
+
+`scripts/build-release.sh`는 Release 앱을 보관하고 Developer ID로 서명한 뒤 공증·스테이플·Gatekeeper 확인까지 진행합니다. Release 구성에는 Hardened Runtime과 dSYM이 켜져 있습니다. Apple Developer Program의 **Developer ID Application** 인증서가 필요하며 이 경로는 아직 실제 인증서로 검증하지 않았습니다.
+
+```sh
+# 공증 자격 증명은 한 번만 키체인에 저장합니다.
+xcrun notarytool store-credentials "ai-limit-notary"
+bash scripts/build-release.sh <Team ID> "ai-limit-notary"
+```
+
+결과는 `.build/release`에 저장됩니다. 버전은 `App/Info.plist`와 `WidgetExtension/Info.plist`의 `CFBundleShortVersionString`을 함께 올리고 같은 번호의 `v0.0.0` 태그로 릴리스를 만드세요. **업데이트 확인**이 이 태그를 읽습니다.
 
 ## 연결 가능한 서비스
 
@@ -256,6 +273,10 @@ Gemini 웹에는 [쿠키 기반 quota RPC](https://github.com/HanaokaYuzu/Gemini
 - 로그인 취소·서비스 전환·창 닫기·정상 종료에서 인증을 취소하고, commit 시작 후에는 저장을 마칩니다. 첫 연결 동의 전에는 Keychain/인증 endpoint를 읽지 않습니다. 이미 연결에 동의한 계정은 시작 시 자동 갱신됩니다.
 - 연결 해제는 진행 중 갱신을 먼저 중지·drain한 다음 앱의 설정·Keychain·snapshot에서 제거합니다. 공급자 서버의 승인 권한은 별도 철회가 필요합니다. 기존 CLI 로그인 파일이나 원본 로그는 삭제하지 않습니다. 기존 연결에서 `directAuthentication`이 없으면 자동 인증이나 credential 변환을 하지 않습니다.
 - 로컬 설정 변경·연결 해제·종료로 조회를 취소해도 이미 시작된 인증 토큰 교환은 검증·저장까지 마친 뒤 정리합니다. 정상 종료는 새 갱신을 차단하고 진행 중 작업을 기다리므로 네트워크 응답/timeout까지 지연될 수 있습니다.
+
+## 라이선스
+
+[MIT](LICENSE). 이 라이선스는 이 저장소의 코드에만 적용되며, 연결하는 서비스의 약관이나 비공식 API 사용을 허가하지 않습니다.
 
 ## 소스 구성과 계약 근거
 
