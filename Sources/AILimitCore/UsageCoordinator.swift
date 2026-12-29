@@ -116,10 +116,12 @@ public actor UsageCoordinator {
     private var resetting = false
     private var overviewScans: [String: (generation: Int, facts: LocalOverviewFacts)] = [:]
     private var usageOverview: UsageOverview?
+    private var online = true
     private var lastPublication: SnapshotPublicationResult?
+    private let diagnostics: DiagnosticLog?
     private let secrets: RetainingSecretStore; private let http: any HTTPTransport; private let process: any ProcessRunning; private let now: @Sendable () -> Date; private let store: SnapshotStore; private let local = LocalUsageReader(); private let slots = FetchSlots(); private let changed: @Sendable (SharedSnapshot, SnapshotPublicationResult) -> Void
-    public init(connections: [Connection], secrets: any SecretStore = KeychainStore(), http: any HTTPTransport = SecureHTTPTransport(), process: any ProcessRunning = SafeProcessRunner(), store: SnapshotStore = SnapshotStore(), now: @escaping @Sendable () -> Date = { Date() }, changed: @escaping @Sendable (SharedSnapshot, SnapshotPublicationResult) -> Void = { _, _ in }) {
-        self.secrets = secrets as? RetainingSecretStore ?? RetainingSecretStore(secrets); self.http = http; self.process = process; self.store = store; self.now = now; self.changed = changed
+    public init(connections: [Connection], secrets: any SecretStore = KeychainStore(), http: any HTTPTransport = SecureHTTPTransport(), process: any ProcessRunning = SafeProcessRunner(), store: SnapshotStore = SnapshotStore(), now: @escaping @Sendable () -> Date = { Date() }, diagnostics: DiagnosticLog? = nil, changed: @escaping @Sendable (SharedSnapshot, SnapshotPublicationResult) -> Void = { _, _ in }) {
+        self.secrets = secrets as? RetainingSecretStore ?? RetainingSecretStore(secrets); self.diagnostics = diagnostics; self.http = http; self.process = process; self.store = store; self.now = now; self.changed = changed
         // Ambiguous IDs must not choose one account's credentials or cached state arbitrarily.
         var seen: Set<String> = []; var duplicates: Set<String> = []
         for connection in connections where !seen.insert(connection.id).inserted { duplicates.insert(connection.id) }
@@ -336,6 +338,12 @@ public actor UsageCoordinator {
         for id in ids { await local.forget(id) }
         try publishAllCopies()
     }
+    /// While offline only an explicit request reaches the network; local records are still read.
+    public func setOnline(_ value: Bool) {
+        guard online != value else { return }
+        online = value
+        if value { startRefresh(trigger: .activation) }
+    }
     public func refresh(only: String? = nil, trigger: RefreshTrigger = .manual) async {
         for task in admit(only: only, trigger: trigger) { await task.value }
     }
@@ -350,7 +358,7 @@ public actor UsageCoordinator {
         for id in orderedIDs where only == nil || only == id {
             guard !transitioning.contains(id), !paused.contains(id), let connection = connections[id] else { continue }
             let generation = generations[id, default: 0]
-            let wantsRemote = connection.enabled && connection.consentedAt != nil && !isBackingOff(id, trigger: trigger)
+            let wantsRemote = connection.enabled && connection.consentedAt != nil && (online || trigger == .manual) && !isBackingOff(id, trigger: trigger)
             guard wantsRemote || connection.localConsentedAt != nil else { continue }
             if wantsRemote { remoteRequests[id] = generation }
             if let task = jobs[id] { pending.append(task); continue }
@@ -434,6 +442,7 @@ public actor UsageCoordinator {
             if secrets.hasUnsaved(id) { state.message = "새 로그인 정보를 Keychain에 저장하지 못했습니다. 앱을 종료하면 다시 로그인해야 할 수 있으니 Keychain 접근을 허용하세요." }
             if isCurrent(id, generation) { backoffs.removeValue(forKey: id) }
         } catch {
+            if isCurrent(id, generation) { diagnostics?.record("\(connection.provider.rawValue) #\(id.prefix(8)) → \(DiagnosticLog.category(error))") }
             state.message = (error as? UsageError)?.localizedDescription ?? "조회 실패"
             var backsOff = true
             switch error {

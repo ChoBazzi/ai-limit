@@ -1,4 +1,5 @@
 import AppKit
+import Network
 import ServiceManagement
 import UserNotifications
 
@@ -24,6 +25,29 @@ struct SystemLoginItem: LoginItemControlling {
         if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
     }
     func openSystemSettings() { SMAppService.openSystemSettingsLoginItems() }
+}
+
+@MainActor
+protocol ConnectivityMonitoring: AnyObject {
+    /// Reports the current state once, then every change.
+    func start(_ changed: @escaping @MainActor (Bool) -> Void)
+    func stop()
+}
+
+@MainActor
+final class SystemConnectivity: ConnectivityMonitoring {
+    private var monitor: NWPathMonitor?
+    func start(_ changed: @escaping @MainActor (Bool) -> Void) {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            // Connections on demand (VPN) count as reachable; only a definite outage pauses queries.
+            let online = path.status != .unsatisfied
+            Task { @MainActor in changed(online) }
+        }
+        monitor.start(queue: DispatchQueue(label: "dev.bazzi.ai-limit.connectivity", qos: .utility))
+        self.monitor = monitor
+    }
+    func stop() { monitor?.cancel(); monitor = nil }
 }
 
 @MainActor

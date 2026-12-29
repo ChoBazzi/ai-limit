@@ -54,9 +54,9 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Picker("화면 모드", selection: $model.settings.theme) { Text("시스템").tag("system"); Text("라이트").tag("light"); Text("다크").tag("dark") }
                         .onChange(of: model.settings.theme) { model.persistPreferences() }
-                    Label("앱 실행 중 · 1분 주기 갱신", systemImage: "arrow.triangle.2.circlepath").font(.caption2).foregroundStyle(.secondary)
-                    Button("알림과 자동 실행") { model.showingAppSettings = true }
-                        .font(.caption).accessibilityHint("한도 알림과 로그인 시 자동 실행 설정")
+                    Label(model.refreshStatusText, systemImage: model.isOnline ? "arrow.triangle.2.circlepath" : "wifi.slash").font(.caption2).foregroundStyle(.secondary)
+                    Button("앱 설정") { model.showingAppSettings = true }
+                        .font(.caption).accessibilityHint("갱신 주기, 한도 알림, 자동 실행, 업데이트와 진단")
                     Button("위젯 추가 및 공유 안내") { model.showingWidgetHelp = true }
                         .font(.caption).accessibilityHint("공유 저장 상태와 macOS 위젯 추가 방법")
                 }.padding(18)
@@ -87,6 +87,10 @@ struct SettingsView: View {
                         if let state = selectedState {
                             DetailRecoveryView(state: state)
                             UsageCard(state: state)
+                            if state.lastSuccess?.windows.isEmpty == false {
+                                UsageTrendView(state: state, history: model.usageHistory).padding(24)
+                                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
+                            }
                         }
                         ConnectionEditor(id: model.selected, connectionID: model.connection(model.selected).id,
                                          scrollProxy: proxy, canFocus: !localSheetActive && !model.showingLocalSetup && !model.showingWidgetHelp)

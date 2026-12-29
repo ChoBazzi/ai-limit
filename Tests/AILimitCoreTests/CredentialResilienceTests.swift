@@ -151,6 +151,23 @@ final class CredentialResilienceTests: XCTestCase {
         XCTAssertThrowsError(try DirectCredential.decode(value, for: .codex))
     }
 
+    func testOfflineSkipsAutomaticQueriesAndResumesOnReconnect() async throws {
+        let http = TokenHTTP(accepted: ["access0"])
+        let coordinator = UsageCoordinator(connections: [codex()], secrets: RefusingSecrets(["work": try credential(expiresIn: 3600)]), http: http, store: SnapshotStore(groupURL: nil, fallbackDirectory: try directory()), now: { fixedNow })
+        await coordinator.setOnline(false)
+        await coordinator.refresh(trigger: .scheduled); await coordinator.refresh(trigger: .activation)
+        var calls = await http.usageCalls
+        XCTAssertEqual(calls, 0)
+        await coordinator.refresh(trigger: .manual)
+        calls = await http.usageCalls
+        XCTAssertEqual(calls, 1, "An explicit request still tries")
+        await coordinator.setOnline(true)
+        await coordinator.refresh(trigger: .activation) // Joins the query started by reconnecting.
+        calls = await http.usageCalls
+        XCTAssertGreaterThanOrEqual(calls, 2)
+        await coordinator.shutdown()
+    }
+
     func testSavedCopyKeepsTheLastResultDuringAQuery() async throws {
         let root = try directory(); let file = root.appendingPathComponent("snapshot-v1.json")
         let http = TokenHTTP(accepted: ["access0"])
@@ -201,5 +218,13 @@ final class CredentialResilienceTests: XCTestCase {
         let coordinator = UsageCoordinator(connections: [codex()], store: SnapshotStore(groupURL: nil, fallbackDirectory: root))
         try await coordinator.cleanStaleSnapshotCopies()
         XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("삭제된 계정"))
+    }
+
+    func testRefreshIntervalDefaultsAndRejectsUnknownValues() throws {
+        func minutes(_ json: String) throws -> Int { try JSONDecoder().decode(ConnectionSettings.self, from: Data(json.utf8)).refreshMinutes }
+        XCTAssertEqual(try minutes(#"{"schemaVersion":2,"connections":[]}"#), 1)
+        XCTAssertEqual(try minutes(#"{"schemaVersion":2,"connections":[],"refreshMinutes":0}"#), 1)
+        var settings = ConnectionSettings(); settings.refreshMinutes = 5
+        XCTAssertEqual(try JSONDecoder().decode(ConnectionSettings.self, from: JSONEncoder().encode(settings)).refreshMinutes, 5)
     }
 }

@@ -42,6 +42,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var alertsBlocked = false
     @Published private(set) var updatingAlerts = false
     @Published private(set) var appSettingsMessage: String?
+    enum UpdateStatus: Equatable { case idle, checking, unpublished, current, available(UpdateChecker.Release), failed }
+    @Published private(set) var updateStatus = UpdateStatus.idle
+    @Published private(set) var isOnline = true
+    @Published private(set) var usageHistory = UsageHistory()
     /// A snapshot copy may still show a deleted account or revoked local records.
     @Published private(set) var snapshotCleanupPending = false
     @Published private(set) var localDraftID: String?
@@ -62,6 +66,9 @@ final class AppModel: ObservableObject {
     private let settingsStore: SettingsStore
     private let secrets: RetainingSecretStore
     private let http: any HTTPTransport
+    private let diagnostics = DiagnosticLog()
+    private let connectivity: any ConnectivityMonitoring
+    private let historyStore: UsageHistoryStore
     private var widgetReloads = WidgetReloadPolicy()
     private let loginItem: any LoginItemControlling
     private let notifier: any AlertDelivering
@@ -73,14 +80,18 @@ final class AppModel: ObservableObject {
     private var localRevocationTask: Task<Void, Never>?
     private let hasSharingLocation: Bool
     private var wakeObserver: NSObjectProtocol?
-    lazy var coordinator = UsageCoordinator(connections: settings.connections, secrets: secrets, http: http, store: SnapshotStore(fallbackDirectory: settingsStore.url.deletingLastPathComponent()), changed: { [weak self] snapshot, result in
+    lazy var coordinator = UsageCoordinator(connections: settings.connections, secrets: secrets, http: http, store: SnapshotStore(fallbackDirectory: settingsStore.url.deletingLastPathComponent()), diagnostics: diagnostics, changed: { [weak self] snapshot, result in
         Task { @MainActor in self?.receive(snapshot, result) }
     })
     init(settingsStore: SettingsStore = SettingsStore(), secrets: any SecretStore = KeychainStore(), http: any HTTPTransport = SecureHTTPTransport(),
-         loginItem: any LoginItemControlling = SystemLoginItem(), notifier: any AlertDelivering = SystemNotifier()) {
-        self.settingsStore = settingsStore; self.secrets = RetainingSecretStore(secrets); self.http = http
-        self.loginItem = loginItem; self.notifier = notifier
-        alertStore = QuotaAlertStore(directory: settingsStore.url.deletingLastPathComponent())
+         loginItem: any LoginItemControlling = SystemLoginItem(), notifier: any AlertDelivering = SystemNotifier(),
+         connectivity: any ConnectivityMonitoring = SystemConnectivity()) {
+        self.settingsStore = settingsStore; self.secrets = RetainingSecretStore(secrets); self.http = LoggingTransport(http, log: diagnostics)
+        self.loginItem = loginItem; self.notifier = notifier; self.connectivity = connectivity
+        let directory = settingsStore.url.deletingLastPathComponent()
+        alertStore = QuotaAlertStore(directory: directory)
+        historyStore = UsageHistoryStore(directory: directory)
+        usageHistory = historyStore.load()
         hasSharingLocation = SnapshotReader.groupURL() != nil
         do { settings = try settingsStore.load() } catch { settingsCorrupt = true; message = "설정 파일이 손상되었습니다. 자동으로 덮어쓰지 않습니다. 재설정을 선택하세요." }
         selectDefaultAccount()
@@ -90,13 +101,24 @@ final class AppModel: ObservableObject {
             if !settingsCorrupt, FileManager.default.fileExists(atPath: settingsStore.url.path) {
                 do { try await coordinator.cleanStaleSnapshotCopies() } catch { snapshotCleanupPending = true }
             }
+            let clock = ContinuousClock()
+            var lastRefresh: ContinuousClock.Instant?
             while !Task.isCancelled {
-                // Do not wait: one unanswered account must not stop the others' schedule.
-                await coordinator.startRefresh(trigger: .scheduled)
+                // Ticks arrive slightly late, never early; allow for that when comparing.
+                if lastRefresh.map({ $0.duration(to: clock.now) >= .seconds(refreshMinutes * 60 - 5) }) ?? true {
+                    lastRefresh = clock.now
+                    // Do not wait: one unanswered account must not stop the others' schedule.
+                    await coordinator.startRefresh(trigger: .scheduled)
+                }
                 // Drive the clock outside MenuBarExtra's label to avoid repeated status-item layout.
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 menuDate = Date()
             }
+        }
+        connectivity.start { [weak self] online in
+            guard let self, isOnline != online else { return }
+            isOnline = online
+            Task { await self.coordinator.setOnline(online) }
         }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in await self?.coordinator.refresh(trigger: .activation) } }
         closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] notification in
@@ -108,10 +130,21 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    /// Low Power Mode lengthens the chosen interval without changing the setting.
+    static func refreshMinutes(chosen: Int, lowPower: Bool) -> Int { lowPower ? max(chosen, 10) : chosen }
+    var refreshMinutes: Int { Self.refreshMinutes(chosen: settings.refreshMinutes, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) }
+    var refreshStatusText: String {
+        if !isOnline { return "오프라인 · 연결되면 다시 조회" }
+        return "앱 실행 중 · \(String(refreshMinutes))분 주기 갱신" + (refreshMinutes > settings.refreshMinutes ? " · " + "저전력" : "")
+    }
     private func receive(_ snapshot: SharedSnapshot, _ result: SnapshotPublicationResult) {
         self.snapshot = snapshot
         publicationResult = result
         announceQuotaChanges()
+        // Without readable settings every account would look deleted.
+        if !settingsCorrupt, usageHistory.record(snapshot.providers, accountIDs: Set(settings.connections.map(\.id))) {
+            try? historyStore.save(usageHistory) // A lost sample is only a gap in the chart.
+        }
         if widgetReloads.shouldReload(snapshot, at: Date()) { WidgetCenter.shared.reloadTimelines(ofKind: "dev.bazzi.ai-limit.usage") }
     }
     var colorScheme: ColorScheme? { settings.theme == "dark" ? .dark : settings.theme == "light" ? .light : nil }
@@ -260,6 +293,33 @@ final class AppModel: ObservableObject {
         }
         loginItemStatus = loginItem.status
     }
+    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
+    func checkForUpdate() async {
+        guard updateStatus != .checking, !terminating else { return }
+        updateStatus = .checking
+        do {
+            let release = try await UpdateChecker(http: http).latest()
+            updateStatus = release.map { UpdateChecker.isNewer($0.version, than: Self.version) ? .available($0) : .current } ?? .unpublished
+        } catch { updateStatus = .failed }
+    }
+    var diagnosticReport: String {
+        let system = ProcessInfo.processInfo
+        let accounts = settings.connections.map { account in
+            let state = snapshot.providers.first { $0.connectionID == account.id }
+            let mode = !account.enabled ? "local only" : account.directAuthentication == true ? "direct" : account.provider.isCLI ? "CLI" : "manual"
+            return "\(account.provider.rawValue) #\(account.id.prefix(8)): \(mode), \(state?.status.rawValue ?? "no state"), local records \(account.localConsentedAt != nil ? "on" : "off")"
+        }
+        return diagnostics.report(header: ["AI Limit \(Self.version)", "macOS \(system.operatingSystemVersionString)",
+                                           "Refresh \(refreshMinutes) min, \(isOnline ? "online" : "offline"), sharing \(publicationResult.map { "\($0)" } ?? "unknown")", "", "Accounts"] + accounts)
+    }
+    func exportDiagnostics() {
+        appSettingsMessage = nil
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "AI-Limit-diagnostics.txt"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try Data(diagnosticReport.utf8).write(to: url, options: .atomic) }
+        catch { appSettingsMessage = "진단 기록을 저장하지 못했습니다." }
+    }
     func openLoginItemSettings() { loginItem.openSystemSettings() }
     func openAlertSettings() { notifier.openSystemSettings() }
     /// macOS permission is requested only here, when the user turns an alert on.
@@ -370,6 +430,7 @@ final class AppModel: ObservableObject {
                 try await commit(candidate, secret: encoded, initial: initial)
                 message = "연결 완료 · 외부 앱 없이 로그인하고 실제 사용량을 확인했습니다."
             } catch {
+                if !(error is CancellationError) { diagnostics.record("login \(id.rawValue) → \(DiagnosticLog.category(error))") }
                 guard oauthGeneration == generation else { return }
                 if error is CancellationError {
                     message = "로그인을 취소했습니다. 기존 연결은 유지됩니다."
@@ -477,6 +538,7 @@ final class AppModel: ObservableObject {
             self.wakeObserver = nil
         }
         loop?.cancel()
+        connectivity.stop()
         cancelOAuth()
         // A verified login is still being stored; the coordinator must drain the account first.
         _ = await commitTask?.result
@@ -611,6 +673,7 @@ final class AppModel: ObservableObject {
         do {
             try await coordinator.reset()
             alertMemory = nil; try alertStore.clear()
+            usageHistory = UsageHistory(); try historyStore.clear()
             snapshot = await coordinator.current()
             guard !terminating else { message = "종료로 초기화가 중단됐습니다. 완료된 캐시 정리는 되돌리지 않습니다."; return }
             stage = "앱 전용 로그인 정보 삭제"
