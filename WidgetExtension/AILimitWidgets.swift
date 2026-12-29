@@ -15,6 +15,8 @@ struct UsageWidgetView: View {
     let entry: UsageEntry
     @Environment(\.widgetFamily) private var family
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.redactionReasons) private var redactionReasons
+    private var privacyRedacted: Bool { redactionReasons.contains(.privacy) }
     private var maximum: Int { family == .systemSmall ? 1 : family == .systemMedium ? 4 : 8 }
     var body: some View {
         let providers = entry.providers
@@ -31,6 +33,7 @@ struct UsageWidgetView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: family == .systemSmall ? 1 : 2), alignment: .leading, spacing: family == .systemMedium ? 1 : 2) {
                     ForEach(providers.prefix(maximum)) { state in
                         Link(destination: state.deepLink) { row(state, overflow: state.id == overflowID ? overflow : 0) }
+                            .buttonStyle(.plain)
                     }
                 }
                 Spacer(minLength: 0)
@@ -50,20 +53,23 @@ struct UsageWidgetView: View {
             HStack(spacing: 3) {
                 Image(systemName: state.provider.symbolName).foregroundStyle(accent).accessibilityHidden(true)
                 Text(state.accountName).lineLimit(1).truncationMode(.middle).layoutPriority(1)
-                    .help(state.displayTitle)
+                    .privacySensitive().help(privacyRedacted ? state.provider.title : state.displayTitle)
                 Spacer(minLength: 0)
                 if overflow > 0 {
-                    Text("+\(overflow)").font(.caption2).foregroundStyle(.secondary).fixedSize()
+                    Text(verbatim: "+\(overflow.formatted())").font(.system(size: 10)).foregroundStyle(.secondary).fixedSize()
                         .help("외 \(overflow)개 계정")
                 }
             }.font(.system(size: family == .systemMedium ? 11 : 12, weight: .semibold))
             if state.provider == .codex || historical || state.status != .ready {
                 HStack(spacing: 4) {
                     if state.provider == .codex {
-                        Text(usage?.resetCredits.map { "리셋권 \($0.availableCount)개" } ?? "리셋권 —")
-                            .font(.system(size: family == .systemMedium ? 9 : 10, weight: .semibold)).monospacedDigit()
-                            .foregroundStyle(historical ? Color.secondary : Color.primary)
-                            .help(UsageFormat.resetCreditsSummary(usage))
+                        HStack(spacing: 2) {
+                            Text("리셋권")
+                            Text(usage?.resetCredits.map { "\(String($0.availableCount))개" } ?? "—")
+                                .monospacedDigit().privacySensitive()
+                        }
+                        .foregroundStyle(historical ? Color.secondary : Color.primary)
+                        .help(privacyRedacted ? "리셋권" : UsageFormat.resetCreditsSummary(usage))
                     }
                     if state.status != .ready {
                         let status = UsageFormat.connectionStatusPresentation(state.status)
@@ -71,9 +77,9 @@ struct UsageWidgetView: View {
                             .foregroundStyle([.needsAuthentication, .failed, .unavailable].contains(state.status) ? quotaAccent(.low) : Color.secondary)
                     }
                     if historical {
-                        Text("이전 관찰").foregroundStyle(.secondary).help(issue ?? "")
+                        Text("이전 관찰").foregroundStyle(.secondary).help(privacyRedacted ? "이전 관찰" : issue ?? "")
                     }
-                }.font(.system(size: 9, weight: .semibold)).lineLimit(1)
+                }.font(.system(size: 10, weight: .semibold)).lineLimit(1)
             }
             if !windows.isEmpty {
                 ForEach(windows) { window in
@@ -81,45 +87,55 @@ struct UsageWidgetView: View {
                         HStack(spacing: 2) {
                             Text(window.title).lineLimit(1)
                             Spacer(minLength: 0)
-                            if let warning = warningCaption(window) {
+                            if !privacyRedacted, let warning = warningCaption(window) {
                                 Label(warning, systemImage: warningSymbol(window))
-                                    .font(.system(size: 8, weight: .semibold)).fixedSize()
+                                    .font(.system(size: 10, weight: .semibold)).fixedSize()
                                     .foregroundStyle(quotaColor(window, historical: historical))
+                                    .privacySensitive()
                             }
                             Text(UsageFormat.compactQuota(window)).fontWeight(.semibold)
                                 .monospacedDigit().fixedSize(horizontal: true, vertical: false)
-                                .foregroundStyle(quotaColor(window, historical: historical))
+                                .foregroundStyle(quotaColor(window, historical: historical)).privacySensitive()
                         }.font(.system(size: family == .systemMedium ? 10 : 11))
                         if family == .systemSmall {
                             if let remaining = UsageFormat.remainingPercent(window) {
                                 GeometryReader { geometry in
                                     Capsule().fill(Color.secondary.opacity(0.15)).overlay(alignment: .leading) {
-                                        Capsule().fill(quotaColor(window, historical: historical)).frame(width: geometry.size.width * remaining / 100)
+                                        if !privacyRedacted {
+                                            Capsule().fill(quotaColor(window, historical: historical)).frame(width: geometry.size.width * remaining / 100)
+                                                .privacySensitive()
+                                        }
                                     }
                                 }.frame(height: 3).accessibilityHidden(true)
                             }
-                            Text(UsageFormat.resetDisplay(window, at: entry.date))
-                                .font(.system(size: 11, weight: .semibold)).monospacedDigit()
-                                .foregroundStyle(historical ? Color.secondary : Color.primary).lineLimit(1)
-                                .help(UsageFormat.resetLabel(window, at: entry.date))
+                            ViewThatFits(in: .horizontal) {
+                                Text(UsageFormat.resetDisplay(window, at: entry.date))
+                                Text(UsageFormat.resetSummary(window, at: entry.date)).lineLimit(1)
+                            }
+                            .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                            .foregroundStyle(historical ? Color.secondary : Color.primary)
+                            .privacySensitive().help(privacyRedacted ? "리셋" : UsageFormat.resetLabel(window, at: entry.date))
                         }
                     }
                 }
             } else if let balance = usage?.balances.first {
-                Text(balance.title + " " + UsageFormat.amount(balance.amount, unit: balance.unit))
-                    .font(.system(size: 10)).foregroundStyle(historical ? Color.secondary : Color.primary).lineLimit(2)
+                HStack(spacing: 2) {
+                    Text(balance.title).lineLimit(1)
+                    Text(UsageFormat.amount(balance.amount, unit: balance.unit))
+                        .lineLimit(1).monospacedDigit().layoutPriority(1).privacySensitive()
+                }.font(.system(size: 10)).foregroundStyle(historical ? Color.secondary : Color.primary)
             } else {
                 Text("사용량 미제공").font(.system(size: 10)).foregroundStyle(.secondary)
             }
             if family != .systemSmall, let selected = usage?.mostLimited ?? windows.first {
-                HStack(spacing: 2) {
-                    Text(UsageFormat.resetDisplay(selected, at: entry.date))
-                        .lineLimit(1).help(selected.title + " · " + UsageFormat.resetLabel(selected, at: entry.date))
-                    if let usage, usage.windows.count > windows.count {
-                        Text("+\(usage.windows.count - windows.count)").fixedSize()
-                    }
-                }.font(.system(size: family == .systemMedium ? 9.5 : 10, weight: .semibold)).monospacedDigit()
-                    .foregroundStyle(historical ? Color.secondary : Color.primary)
+                let extraWindows = (usage?.windows.count ?? 0) - windows.count
+                ViewThatFits(in: .horizontal) {
+                    resetLine(selected.title, countdown: UsageFormat.resetDisplay(selected, at: entry.date), extraWindows: extraWindows)
+                    resetLine(selected.title, countdown: UsageFormat.resetSummary(selected, at: entry.date), extraWindows: extraWindows)
+                }
+                .font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(historical ? Color.secondary : Color.primary)
+                .help(privacyRedacted ? "리셋" : selected.title + " · " + UsageFormat.resetLabel(selected, at: entry.date))
             }
             if !state.localTokens.isEmpty || state.localMessage != nil {
                 localSummary(state)
@@ -127,25 +143,42 @@ struct UsageWidgetView: View {
             if family == .systemSmall {
                 HStack(spacing: 2) {
                     if let usage {
-                        Text("관찰 " + usage.fetchedAt.formatted(date: historical ? .abbreviated : .omitted, time: .shortened))
+                        Text("관찰")
+                        Text(usage.fetchedAt.formatted(date: historical ? .abbreviated : .omitted, time: .shortened))
+                            .privacySensitive()
                         if usage.windows.count > windows.count { Text("+\(usage.windows.count - windows.count) 한도") }
                     } else {
                         Text("아직 관찰 없음")
                     }
-                }.font(.system(size: 8)).foregroundStyle(.secondary).lineLimit(1)
+                }.font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .padding(.horizontal, family == .systemSmall ? 0 : 4)
         .background(Color.secondary.opacity(family == .systemSmall ? 0 : 0.06), in: RoundedRectangle(cornerRadius: 6))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilitySummary(state) + (overflow > 0 ? ", 외 \(overflow)개 계정" : ""))
+        .accessibilityLabel(overflow > 0 ? "\(accessibilitySummary(state)), 외 \(String(overflow))개 계정" : accessibilitySummary(state))
+    }
+    private func resetLine(_ title: String, countdown: String, extraWindows: Int) -> some View {
+        HStack(spacing: 2) {
+            Text(title).lineLimit(1)
+            Text("·")
+            Text(countdown).lineLimit(1).layoutPriority(1).privacySensitive()
+            if extraWindows > 0 { Text(verbatim: "+\(extraWindows.formatted())").fixedSize() }
+        }
     }
     private func localSummary(_ state: ProviderState) -> some View {
         Group {
             if let summary = state.localTokens.first(where: { $0.scope == "localSession" || $0.scope == "ompSession" }) ?? state.localTokens.first {
+                let value = Text(compactTokens(summary.counters)).monospacedDigit().lineLimit(1).truncationMode(.middle)
                 HStack(spacing: 2) {
-                    Text(localScope(summary)).lineLimit(1)
-                    Text(compactTokens(summary.counters)).monospacedDigit().lineLimit(1).truncationMode(.middle)
+                    Text(summary.scope == "ompSession" || summary.scope == "ompHistory" ? "OMP" : "로컬").fixedSize()
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 2) {
+                            Text(localScope(summary))
+                            value.privacySensitive()
+                        }
+                        value.privacySensitive()
+                    }
                     if summary.isPartial { Image(systemName: "circle.lefthalf.filled").help("일부 기록") }
                     if entry.date.timeIntervalSince(summary.observedAt) >= 900 { Image(systemName: "clock.badge.exclamationmark").help("오래된 로컬 관찰") }
                     if state.localMessage != nil { Image(systemName: "exclamationmark.triangle").help("로컬 기록 확인 필요") }
@@ -154,28 +187,27 @@ struct UsageWidgetView: View {
                 Label("로컬 기록 확인 필요", systemImage: "exclamationmark.triangle")
             }
         }
-        .font(.system(size: family == .systemMedium ? 8.5 : 10)).foregroundStyle(.secondary)
-        .help(UsageFormat.localTokens(state, at: entry.date))
+        .font(.system(size: 10)).foregroundStyle(.secondary)
+        .help(privacyRedacted ? "로컬 기록" : UsageFormat.localTokens(state, at: entry.date))
     }
     private func localScope(_ summary: TokenSummary) -> String {
-        let source = summary.scope == "ompSession" || summary.scope == "ompHistory" ? "OMP" : "로컬"
-        if summary.scope == "localSession" || summary.scope == "ompSession" { return source + " 최근 세션" }
-        if let start = summary.periodStart, Calendar.current.isDate(start, inSameDayAs: entry.date) { return source + " 오늘" }
+        if summary.scope == "localSession" || summary.scope == "ompSession" { return "최근 세션" }
+        if let start = summary.periodStart, Calendar.current.isDate(start, inSameDayAs: entry.date) { return "오늘" }
         if let start = summary.periodStart, let end = summary.periodEnd,
-           Calendar.current.dateComponents([.day], from: start, to: end).day == 7 { return source + " 최근 7일" }
-        return source + " 기록"
+           Calendar.current.dateComponents([.day], from: start, to: end).day == 7 { return "최근 7일" }
+        return "기록"
     }
     private func compactTokens(_ counters: TokenCounters) -> String {
-        if let total = counters.total { return total.formatted(.number.notation(.compactName)) + " 토큰" }
+        if let total = counters.total { return "\(total.formatted(.number.notation(.compactName))) 토큰" }
         switch (counters.input, counters.output) {
         case let (.some(input), .some(output)): return "입력 \(input.formatted(.number.notation(.compactName))) · 출력 \(output.formatted(.number.notation(.compactName)))"
-        case let (.some(input), .none): return "입력 " + input.formatted(.number.notation(.compactName))
-        case let (.none, .some(output)): return "출력 " + output.formatted(.number.notation(.compactName))
+        case let (.some(input), .none): return "입력 \(input.formatted(.number.notation(.compactName)))"
+        case let (.none, .some(output)): return "출력 \(output.formatted(.number.notation(.compactName)))"
         case (.none, .none): return "토큰 미제공"
         }
     }
     private func quotaColor(_ window: QuotaWindow, historical: Bool) -> Color {
-        if historical { return .secondary }
+        if historical || privacyRedacted { return .secondary }
         let level = UsageFormat.level(window)
         switch level {
         case .unknown, .unlimited: return .secondary
@@ -202,9 +234,11 @@ struct UsageWidgetView: View {
         }
     }
     private func accessibilitySummary(_ state: ProviderState) -> String {
-        var result = state.displayTitle + ", " + UsageFormat.connectionStatusPresentation(state.status).label
+        let status = UsageFormat.connectionStatusPresentation(state.status).label
+        if privacyRedacted { return state.provider.title + ", " + status }
+        var result = state.displayTitle + ", " + status
         result += ", " + (state.lastSuccess.map {
-            "관찰 " + $0.fetchedAt.formatted(date: .abbreviated, time: .shortened)
+            "관찰 \($0.fetchedAt.formatted(date: .abbreviated, time: .shortened))"
         } ?? "아직 관찰 없음")
         if let issue = UsageFormat.observationIssue(state, at: entry.date) { result += ", " + issue }
         if let usage = state.lastSuccess {
@@ -218,16 +252,16 @@ struct UsageWidgetView: View {
                     result += ", " + reset
                     if window.resetsAt != nil && window.resetPrecision != .dateOnly
                         || window.resetPrecision == .dateOnly && window.hasResetElapsed(at: entry.date) {
-                        result += " · 시각 미제공"
+                        result += " · " + "시각 미제공"
                     }
                 }
                 if let note = window.resetDescription { result += ", " + note }
             }
             for balance in usage.balances { result += ", " + balance.title + " " + UsageFormat.amount(balance.amount, unit: balance.unit) }
-        } else { result += ", 사용량 미제공" }
+        } else { result += ", " + "사용량 미제공" }
         if !state.localTokens.isEmpty || state.localMessage != nil {
             result += ", " + UsageFormat.localTokens(state, at: entry.date)
-            result += ", 이 Mac의 로컬 기록이며 원격 계정 전체 사용량이 아닙니다"
+            result += ", " + "이 Mac의 로컬 기록이며 원격 계정 전체 사용량이 아닙니다"
             if let message = state.localMessage { result += ", " + message }
         }
         if state.provider == .codex { result += ", " + UsageFormat.resetCreditsSummary(state.lastSuccess) }

@@ -199,7 +199,7 @@ private struct ConnectionEditor: View {
             HStack {
                 Picker("계정", selection: Binding(get: { model.selectedConnectionID ?? model.draft.id }, set: { model.selectAccount($0) })) {
                     ForEach(model.accounts) { account in Text(account.accountName).tag(account.id) }
-                    if model.selectedConnectionID == nil { Text("새 계정 · " + model.accountName).tag(model.draft.id) }
+                    if model.selectedConnectionID == nil { Text("새 계정 · \(model.accountName)").tag(model.draft.id) }
                 }.disabled(!model.canChangeAccount)
                 Button("계정 추가") { model.addAccount() }.disabled(!model.canChangeAccount || model.settingsCorrupt)
             }
@@ -209,7 +209,9 @@ private struct ConnectionEditor: View {
                 if model.selectedConnectionID != nil { Button("이름 저장") { Task { await model.renameSelectedAccount() } } }
             }.disabled(model.busy || model.settingsCorrupt)
             Text(model.selectedConnectionID == nil
-                 ? (model.isLocalOnlyDraft ? "원격 로그인 없이 폴더 선택·읽기 동의 후 저장합니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다." : "새 계정은 로그인과 사용량 확인에 성공한 뒤 저장됩니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다.")
+                 ? (model.isLocalOnlyDraft
+                    ? "원격 로그인 없이 폴더 선택·읽기 동의 후 저장합니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다."
+                    : "새 계정은 로그인과 사용량 확인에 성공한 뒤 저장됩니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다.")
                  : "선택한 계정만 갱신·재로그인·삭제합니다. 계정별 한도는 합산하지 않습니다.")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
@@ -258,7 +260,7 @@ private struct ConnectionEditor: View {
             Toggle(id.unofficial ? "비공식 연동의 위험을 이해하고 사용량 읽기에 동의합니다." : "선택한 CLI를 실행하여 사용량을 읽는 데 동의합니다.", isOn: $consent).font(.caption).disabled(model.busy)
                 .accessibilityLabel(id.unofficial ? "비공식 연동과 사용량 읽기 동의" : "선택한 CLI 실행과 사용량 읽기 동의")
             HStack {
-                Button { Task { await model.connect(id, rawSecret: secret, executable: executable, organization: organization.isEmpty ? nil : organization, codexHome: codexHome); if model.message?.hasPrefix("연결 완료") == true { secret = "" } } } label: { HStack { if model.busy && model.oauthProgress == nil { ProgressView().controlSize(.small) }; Text(id.isCLI ? "기존 CLI 읽기 연결 저장" : "수동 세션 연결 테스트 및 저장") } }.buttonStyle(.borderedProminent).disabled(!consent || model.busy || model.settingsCorrupt || (id.isCLI ? executable == nil : secret.isEmpty))
+                Button { Task { if await model.connect(id, rawSecret: secret, executable: executable, organization: organization.isEmpty ? nil : organization, codexHome: codexHome) { secret = "" } } } label: { HStack { if model.busy && model.oauthProgress == nil { ProgressView().controlSize(.small) }; Text(id.isCLI ? "기존 CLI 읽기 연결 저장" : "수동 세션 연결 테스트 및 저장") } }.buttonStyle(.borderedProminent).disabled(!consent || model.busy || model.settingsCorrupt || (id.isCLI ? executable == nil : secret.isEmpty))
             }
             }
             HStack {
@@ -278,7 +280,9 @@ private struct ConnectionEditor: View {
             if id == .codex || id == .claude {
                 DisclosureGroup("로컬 기록 · 별도 읽기 동의", isExpanded: $localExpanded) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(id == .codex ? "~/.codex 폴더를 선택하세요. sessions와 archived_sessions의 가장 최근 세션 누적 카운터만 표시합니다. 계정/오늘/7일 총량이 아닙니다." : "~/.claude/projects 폴더를 선택하세요. 이 Mac의 assistant 기록을 오늘/최근 7일로 집계합니다. 삭제·누락된 기록은 알 수 없습니다.").font(.caption).foregroundStyle(.secondary)
+                    Text(id == .codex
+                         ? "~/.codex 폴더를 선택하세요. sessions와 archived_sessions의 가장 최근 세션 누적 카운터만 표시합니다. 계정/오늘/7일 총량이 아닙니다."
+                         : "~/.claude/projects 폴더를 선택하세요. 이 Mac의 assistant 기록을 오늘/최근 7일로 집계합니다. 삭제·누락된 기록은 알 수 없습니다.").font(.caption).foregroundStyle(.secondary)
                     Button("\(id.title) 로그 폴더 선택 및 읽기 동의") { Task { await model.connectLocal(id) } }
                         .disabled(model.settingsCorrupt || model.busy || model.terminating)
                         .focused($keyboardFocus, equals: .native)
@@ -290,7 +294,7 @@ private struct ConnectionEditor: View {
                         .focused($keyboardFocus, equals: .omp)
                         .accessibilityFocused($accessibilityFocus, equals: .omp).id(anchor("omp"))
                     if let folder = model.connection(id).localFolder {
-                        Text("선택한 기록: " + (model.connection(id).localSource == .omp ? "OMP" : id.title)).font(.caption.weight(.medium))
+                        Text("선택한 기록: \(model.connection(id).localSource == .omp ? "OMP" : id.title)").font(.caption.weight(.medium))
                         Text(folder.path).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                     if model.connection(id).localConsentedAt != nil || model.connection(id).localFolder != nil {
@@ -349,11 +353,11 @@ private struct ConnectionEditor: View {
                 .accessibilityFocused($accessibilityFocus, equals: .directConsent)
                 .id(anchor("direct"))
             HStack {
-                Button(id.title + (model.connection(id).enabled ? " 재로그인" : " 로그인")) { model.startDirectLogin(id) }.buttonStyle(.borderedProminent).disabled(!oauthConsent || model.busy || model.settingsCorrupt)
+                Button(model.connection(id).enabled ? "\(id.title) 재로그인" : "\(id.title) 로그인") { model.startDirectLogin(id) }.buttonStyle(.borderedProminent).disabled(!oauthConsent || model.busy || model.settingsCorrupt)
                 if model.oauthProgress != nil { Button("인증 취소") { model.cancelOAuth() }.disabled(!model.canCancelOAuth) }
             }
             if let code = model.oauthUserCode {
-                Text(code).font(.title.monospaced()).textSelection(.enabled).accessibilityLabel("인증 코드 " + code)
+                Text(code).font(.title.monospaced()).textSelection(.enabled).accessibilityLabel(Text("인증 코드 \(code)"))
                 if let url = model.oauthVerificationURL { Link("브라우저에서 코드 입력", destination: url) }
                 Text("이 창에서 요청한 코드만 승인하세요. 로그인 화면에 표시되는 클라이언트 이름은 AI Limit와 다를 수 있습니다.").font(.caption)
             }
@@ -607,7 +611,7 @@ private struct WidgetHelpSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Label(model.widgetSharingStatusText, systemImage: "externaldrive.badge.checkmark")
-                        .font(.headline).accessibilityLabel("공유 저장 상태: " + model.widgetSharingStatusText)
+                        .font(.headline).accessibilityLabel(Text("공유 저장 상태: \(model.widgetSharingStatusText)"))
                     Text("이 상태는 파일 저장 결과입니다. 위젯 설치·등록·화면 표시 성공을 뜻하지 않습니다.")
                     Divider()
                     Text("위젯 추가 방법").font(.headline)

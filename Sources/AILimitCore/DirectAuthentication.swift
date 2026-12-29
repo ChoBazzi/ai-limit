@@ -158,43 +158,73 @@ public enum DirectAuthentication {
     }
 }
 
+/// Tells a rejected token apart from other authentication failures such as an account mismatch.
+private final class RejectionObserver: HTTPTransport, @unchecked Sendable {
+    private let http: any HTTPTransport
+    private let lock = NSLock()
+    private var rejected = false
+    init(_ http: any HTTPTransport) { self.http = http }
+    var sawUnauthorized: Bool { lock.withLock { rejected } }
+    func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let response = try await http.send(request)
+        if response.status == 401 { lock.withLock { rejected = true } }
+        return response
+    }
+}
+
 struct AuthenticatedUsageProvider: UsageProvider {
     let id: ProviderID
     func fetch(context: FetchContext) async throws -> UsageSnapshot {
         guard context.connection.directAuthentication == true else { return try await Providers.legacy(id).fetch(context: context) }
         guard context.connection.enabled, context.connection.consentedAt != nil else { throw UsageError.authentication }
-        var credential = try DirectCredential.decode(context.secret(), for: id)
-        if let expires = credential.expiresAt, expires <= context.now().addingTimeInterval(credential.refreshToken == nil ? 0 : 120) {
-            try Task.checkCancellation()
-            let expiring = credential
-            // A refresh can consume a one-use token. Once started, finish the exchange
-            // and persist its replacement even if the caller is cancelled. Lifecycle
-            // transitions await fetch completion before replacing/removing secrets.
-            credential = try await Task {
-                let refreshed = try await DirectAuthentication.refreshed(expiring, context: context)
-                let validated = try DirectCredential.decode(refreshed.encoded(), for: id)
-                if let save = context.saveRotated { try await save(validated.encoded()) }
-                else { try await context.secrets.saveDetached(validated.encoded(), for: context.connection.id) }
-                return validated
-            }.value
-            try Task.checkCancellation()
-        }
+        let saved = try DirectCredential.decode(context.secret(), for: id)
         let result: UsageSnapshot
-        switch id {
-        case .codex: result = try await CodexDirectProvider().fetch(context: context, credential: credential)
-        case .claude: result = try await ClaudeDirectProvider().fetch(context: context, credential: credential)
-        case .copilot: result = try await CopilotDirectProvider().fetch(context: context, credential: credential)
-        case .antigravity: result = try await AntigravityDirectProvider().fetch(context: context, credential: credential)
-        case .kiro: result = try await KiroDirectProvider().fetch(context: context, credential: credential)
-        case .cursor: result = try await CursorDirectProvider().fetch(context: context, credential: credential)
-        case .grok: result = try await GrokDirectProvider().fetch(context: context, credential: credential)
-        case .windsurf: result = try await WindsurfDirectProvider().fetch(context: context, credential: credential)
-        case .perplexity:
-            var webContext = context; webContext.secrets = SuppliedSecret(credential.accessToken)
-            result = try await PerplexityProvider().fetch(context: webContext)
+        if let expires = saved.expiresAt, expires <= context.now().addingTimeInterval(saved.refreshToken == nil ? 0 : 120) {
+            result = try await usage(context: context, credential: rotate(saved, context: context))
+        } else {
+            result = try await usageRotatingOnce(context: context, credential: saved)
         }
         try Task.checkCancellation()
         try result.requireObservedUsage()
         return result
+    }
+    /// A server can end a token before its stated expiry; a refresh token may still renew it.
+    private func usageRotatingOnce(context: FetchContext, credential: DirectCredential) async throws -> UsageSnapshot {
+        let observer = RejectionObserver(context.http)
+        var observed = context; observed.http = observer
+        do { return try await usage(context: observed, credential: credential) }
+        catch UsageError.authentication where observer.sawUnauthorized && credential.refreshToken?.isEmpty == false {
+            return try await usage(context: context, credential: rotate(credential, context: context))
+        }
+    }
+    private func rotate(_ credential: DirectCredential, context: FetchContext) async throws -> DirectCredential {
+        try Task.checkCancellation()
+        // A refresh can consume a one-use token. Once started, finish the exchange
+        // and persist its replacement even if the caller is cancelled. Lifecycle
+        // transitions await fetch completion before replacing/removing secrets.
+        let rotated = try await Task {
+            let refreshed = try await DirectAuthentication.refreshed(credential, context: context)
+            let validated = try DirectCredential.decode(refreshed.encoded(), for: id)
+            if let save = context.saveRotated { await save(try validated.encoded()) }
+            else { try await context.secrets.saveDetached(validated.encoded(), for: context.connection.id) }
+            return validated
+        }.value
+        try Task.checkCancellation()
+        return rotated
+    }
+    private func usage(context: FetchContext, credential: DirectCredential) async throws -> UsageSnapshot {
+        switch id {
+        case .codex: return try await CodexDirectProvider().fetch(context: context, credential: credential)
+        case .claude: return try await ClaudeDirectProvider().fetch(context: context, credential: credential)
+        case .copilot: return try await CopilotDirectProvider().fetch(context: context, credential: credential)
+        case .antigravity: return try await AntigravityDirectProvider().fetch(context: context, credential: credential)
+        case .kiro: return try await KiroDirectProvider().fetch(context: context, credential: credential)
+        case .cursor: return try await CursorDirectProvider().fetch(context: context, credential: credential)
+        case .grok: return try await GrokDirectProvider().fetch(context: context, credential: credential)
+        case .windsurf: return try await WindsurfDirectProvider().fetch(context: context, credential: credential)
+        case .perplexity:
+            var webContext = context; webContext.secrets = SuppliedSecret(credential.accessToken)
+            return try await PerplexityProvider().fetch(context: webContext)
+        }
     }
 }

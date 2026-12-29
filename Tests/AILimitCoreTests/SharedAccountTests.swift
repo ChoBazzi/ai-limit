@@ -67,30 +67,36 @@ final class SharedAccountTests: XCTestCase {
         XCTAssertEqual(roundTrip.orderedProviders(selection: ["codex"]).map(\.id), ["codex"])
     }
 
-    func testLegacyStandaloneStateDecodesButV2MissingIdentityIsRejected() throws {
+    func testLegacyStandaloneStateDecodesButV2MissingIdentityIsSkipped() throws {
         let legacyState: [String: Any] = ["provider": "codex", "status": "disconnected", "localTokens": []]
         let state = try JSONDecoder().decode(ProviderState.self, from: JSONSerialization.data(withJSONObject: legacyState))
         XCTAssertEqual(state.id, "codex")
         XCTAssertEqual(state.accountName, "기본 계정")
         let modern: [String: Any] = ["schemaVersion": 2, "updatedAt": "2026-09-29T00:00:00Z", "displayOrder": ["codex"], "providers": [legacyState]]
-        XCTAssertThrowsError(try decode(modern))
+        let snapshot = try decode(modern)
+        XCTAssertTrue(snapshot.providers.isEmpty)
+        XCTAssertEqual(snapshot.skippedProviderCount, 1)
     }
 
-    func testDuplicateIDsAreRejectedForLegacyAndModernSnapshots() throws {
+    func testDuplicateIDsAreSkippedOnReadAndRejectedOnWrite() throws {
         let first = account("a", name: "A", usedPercent: 10)
         let second = account("a", name: "B", usedPercent: 90, provider: .claude)
         XCTAssertThrowsError(try SharedSnapshot(updatedAt: now, providers: [first, second]).encoded())
         var modern = try document(SharedSnapshot(updatedAt: now, providers: [first]))
         let rows = try XCTUnwrap(modern["providers"] as? [[String: Any]])
         modern["providers"] = rows + rows
-        XCTAssertThrowsError(try decode(modern))
+        let modernSnapshot = try decode(modern)
+        XCTAssertTrue(modernSnapshot.providers.isEmpty)
+        XCTAssertEqual(modernSnapshot.skippedProviderCount, 2)
         let legacyState: [String: Any] = ["provider": "codex", "status": "disconnected", "localTokens": []]
         modern["schemaVersion"] = 1
         modern["providers"] = [legacyState, legacyState]
-        XCTAssertThrowsError(try decode(modern))
+        let legacySnapshot = try decode(modern)
+        XCTAssertTrue(legacySnapshot.providers.isEmpty)
+        XCTAssertEqual(legacySnapshot.skippedProviderCount, 2)
     }
 
-    func testMismatchedObservationProviderIsRejectedOnReadAndWrite() throws {
+    func testMismatchedObservationProviderIsSkippedOnReadAndRejectedOnWrite() throws {
         var state = account("a", name: "A", usedPercent: 10)
         var wire = try document(SharedSnapshot(updatedAt: now, providers: [state]))
         var rows = try XCTUnwrap(wire["providers"] as? [[String: Any]])
@@ -98,24 +104,68 @@ final class SharedAccountTests: XCTestCase {
         success["provider"] = "claude"
         rows[0]["lastSuccess"] = success
         wire["providers"] = rows
-        XCTAssertThrowsError(try decode(wire))
+        let snapshot = try decode(wire)
+        XCTAssertTrue(snapshot.providers.isEmpty)
+        XCTAssertEqual(snapshot.skippedProviderCount, 1)
         state.lastSuccess?.provider = .claude
         XCTAssertThrowsError(try SharedSnapshot(updatedAt: now, providers: [state]).encoded())
     }
 
-    func testUnknownSchemaAndInvalidIdentityAreRejected() throws {
+    func testUnknownSchemaAndNonArrayProvidersAreRejected() throws {
         let snapshot = SharedSnapshot(updatedAt: now, providers: [account("a", name: "A", usedPercent: 10)])
         var wire = try document(snapshot)
         wire["schemaVersion"] = 99
         XCTAssertThrowsError(try decode(wire))
-        let original = try document(snapshot)
+        wire["schemaVersion"] = 2
+        wire["providers"] = ["unexpected": "object"]
+        XCTAssertThrowsError(try decode(wire))
+    }
+
+    func testInvalidIdentityIsSkippedOnRead() throws {
+        let original = try document(SharedSnapshot(updatedAt: now, providers: [account("a", name: "A", usedPercent: 10)]))
         for (key, value) in [("connectionID", ""), ("connectionID", "  "), ("connectionID", "a\nb"), ("accountName", "\n ")] {
             var invalid = original
             var rows = try XCTUnwrap(invalid["providers"] as? [[String: Any]])
             rows[0][key] = value
             invalid["providers"] = rows
-            XCTAssertThrowsError(try decode(invalid), "Accepted invalid \(key)")
+            let snapshot = try decode(invalid)
+            XCTAssertTrue(snapshot.providers.isEmpty, "Accepted invalid \(key)")
+            XCTAssertEqual(snapshot.skippedProviderCount, 1)
         }
+    }
+
+    func testCorruptRowsAndOptionalFieldsDoNotHideUnambiguousAccounts() throws {
+        let accounts = [
+            account("first", name: "개인", usedPercent: 10),
+            account("second", name: "업무", usedPercent: 90, provider: .claude),
+            account("duplicate", name: "중복", usedPercent: 30),
+            account("ambiguous", name: "손상된 중복", usedPercent: 20),
+        ]
+        var wire = try document(SharedSnapshot(updatedAt: now, providers: accounts))
+        let rows = try XCTUnwrap(wire["providers"] as? [[String: Any]])
+        let unknown = ["connectionID": "unknown", "accountName": "미지원", "provider": "future", "status": "ready"]
+        let missingIdentity = ["accountName": "이름만 있음", "provider": "codex", "status": "ready"]
+        let invalidIdentity = ["connectionID": "", "accountName": "잘못된 ID", "provider": "codex", "status": "ready"]
+        let invalidDuplicate = ["connectionID": "ambiguous", "accountName": "중복", "provider": "codex", "status": 7] as [String: Any]
+        var mismatch = rows[0]
+        mismatch["connectionID"] = "mismatch"
+        var success = try XCTUnwrap(mismatch["lastSuccess"] as? [String: Any])
+        success["provider"] = "claude"
+        mismatch["lastSuccess"] = success
+        wire["providers"] = [rows[0], NSNull(), unknown, rows[2], missingIdentity, rows[3], invalidIdentity, rows[2], mismatch, invalidDuplicate, rows[1]] as [Any]
+        wire["displayOrder"] = ["second", 7] as [Any]
+        wire["usageOverview"] = ["periods": "invalid"]
+
+        let recovered = try decode(wire)
+        XCTAssertEqual(recovered.providers.map(\.id), ["first", "second"])
+        XCTAssertEqual(recovered.providers.compactMap { $0.lastSuccess?.mostLimited?.remainingPercent }, [90, 10])
+        XCTAssertEqual(recovered.displayOrder, ["first", "second"])
+        XCTAssertNil(recovered.usageOverview)
+        XCTAssertEqual(recovered.skippedProviderCount, 9)
+
+        let reencoded = try document(recovered)
+        XCTAssertNil(reencoded["skippedProviderCount"])
+        XCTAssertEqual(try decode(reencoded).skippedProviderCount, 0)
     }
 
     func testAccountDeepLinkRoundTripsLocalIDWithoutQueryOrFragmentInjection() throws {

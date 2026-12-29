@@ -30,8 +30,8 @@ final class AppModel: ObservableObject {
         }
     }
     @Published private(set) var selectedConnectionID: String?
-    @Published var accountName = "계정 1"
-    @Published private(set) var draft = Connection(provider: .codex, accountName: "계정 1")
+    @Published var accountName = AppModel.defaultAccountName(1)
+    @Published private(set) var draft = Connection(provider: .codex, accountName: AppModel.defaultAccountName(1))
     @Published var message: String?
     @Published private(set) var publicationResult: SnapshotPublicationResult?
     @Published var editorReveal: EditorReveal?
@@ -55,11 +55,14 @@ final class AppModel: ObservableObject {
     private var oauthTask: Task<Void, Never>?
     private var oauthGeneration = UUID()
     private var oauthCommitting = false
+    /// Storing a verified connection. Neither cancelling a login nor quitting interrupts it.
+    private var commitTask: Task<Void, any Error>?
     private weak var oauthWindow: NSWindow?
     private var closeObserver: NSObjectProtocol?
     private let settingsStore: SettingsStore
-    private let secrets: any SecretStore
+    private let secrets: RetainingSecretStore
     private let http: any HTTPTransport
+    private var widgetReloads = WidgetReloadPolicy()
     private let loginItem: any LoginItemControlling
     private let notifier: any AlertDelivering
     private let alertStore: QuotaAlertStore
@@ -71,16 +74,11 @@ final class AppModel: ObservableObject {
     private let hasSharingLocation: Bool
     private var wakeObserver: NSObjectProtocol?
     lazy var coordinator = UsageCoordinator(connections: settings.connections, secrets: secrets, http: http, store: SnapshotStore(fallbackDirectory: settingsStore.url.deletingLastPathComponent()), changed: { [weak self] snapshot, result in
-        Task { @MainActor in
-            self?.snapshot = snapshot
-            self?.publicationResult = result
-            self?.announceQuotaChanges()
-            WidgetCenter.shared.reloadTimelines(ofKind: "dev.bazzi.ai-limit.usage")
-        }
+        Task { @MainActor in self?.receive(snapshot, result) }
     })
     init(settingsStore: SettingsStore = SettingsStore(), secrets: any SecretStore = KeychainStore(), http: any HTTPTransport = SecureHTTPTransport(),
          loginItem: any LoginItemControlling = SystemLoginItem(), notifier: any AlertDelivering = SystemNotifier()) {
-        self.settingsStore = settingsStore; self.secrets = secrets; self.http = http
+        self.settingsStore = settingsStore; self.secrets = RetainingSecretStore(secrets); self.http = http
         self.loginItem = loginItem; self.notifier = notifier
         alertStore = QuotaAlertStore(directory: settingsStore.url.deletingLastPathComponent())
         hasSharingLocation = SnapshotReader.groupURL() != nil
@@ -110,6 +108,12 @@ final class AppModel: ObservableObject {
             }
         }
     }
+    private func receive(_ snapshot: SharedSnapshot, _ result: SnapshotPublicationResult) {
+        self.snapshot = snapshot
+        publicationResult = result
+        announceQuotaChanges()
+        if widgetReloads.shouldReload(snapshot, at: Date()) { WidgetCenter.shared.reloadTimelines(ofKind: "dev.bazzi.ai-limit.usage") }
+    }
     var colorScheme: ColorScheme? { settings.theme == "dark" ? .dark : settings.theme == "light" ? .light : nil }
     var canResetSettings: Bool { settingsCorrupt && !busy && !terminating }
     var isLocalOnlyDraft: Bool { selectedConnectionID == nil && localDraftID == draft.id }
@@ -132,7 +136,7 @@ final class AppModel: ObservableObject {
     }
     func menuTitle(at now: Date) -> String {
         guard let pin = settings.pinnedConnectionID, let connection = settings.connections.first(where: { $0.id == pin }) else { return "AI" }
-        guard let state = snapshot.providers.first(where: { $0.connectionID == pin }) else { return connection.provider.title + " · " + connection.accountName + " · 한도 미제공" }
+        guard let state = snapshot.providers.first(where: { $0.connectionID == pin }) else { return connection.provider.title + " · " + connection.accountName + " · " + "한도 미제공" }
         return UsageFormat.menuTitle(state, at: now)
     }
     var accounts: [Connection] { settings.connections.filter { $0.provider == selected } }
@@ -143,11 +147,14 @@ final class AppModel: ObservableObject {
         }
         return settings.connections.first { $0.provider == provider } ?? Connection(provider: provider)
     }
+    private static func defaultAccountName(_ number: Int) -> String {
+        "계정 \(String(number))"
+    }
     private func makeDraft() -> Connection {
         let existing = accounts
         var number = existing.count + 1
-        var name = "계정 \(number)"
-        while existing.contains(where: { $0.accountName == name }) { number += 1; name = "계정 \(number)" }
+        var name = Self.defaultAccountName(number)
+        while existing.contains(where: { $0.accountName == name }) { number += 1; name = Self.defaultAccountName(number) }
         return Connection(provider: selected, accountName: name)
     }
     private func selectDefaultAccount() {
@@ -357,11 +364,10 @@ final class AppModel: ObservableObject {
                     // Verification rotated the token, which can reveal a previously unknown identity.
                     try await validateAccountBinding(DirectCredential.decode(encoded, for: id), replacing: candidate)
                 }
+                try checkOAuth(generation)
+                oauthCommitting = true
                 oauthProgress = "검증된 연결 저장 중…"
-                try await commit(candidate, secret: encoded, initial: initial) {
-                    try checkOAuth(generation)
-                    oauthCommitting = true
-                }
+                try await commit(candidate, secret: encoded, initial: initial)
                 message = "연결 완료 · 외부 앱 없이 로그인하고 실제 사용량을 확인했습니다."
             } catch {
                 guard oauthGeneration == generation else { return }
@@ -380,7 +386,16 @@ final class AppModel: ObservableObject {
         for account in settings.connections where account.provider == candidate.provider && account.directAuthentication == true {
             let replacing = account.id == candidate.id
             // Only Codex also rejects connecting one login twice.
-            guard replacing || account.provider == .codex, let encoded = try await secrets.loadDetached(account.id) else { continue }
+            guard replacing || account.provider == .codex else { continue }
+            let encoded: String?
+            do { encoded = try await secrets.loadDetached(account.id) }
+            catch let error as CancellationError { throw error }
+            catch {
+                // Another account's unreadable record must not block this login.
+                if replacing { throw error }
+                continue
+            }
+            guard let encoded else { continue }
             // An unreadable record has no known identity; signing in again repairs it.
             guard let existing = try? DirectCredential.decode(encoded, for: account.provider) else { continue }
             if replacing {
@@ -392,33 +407,40 @@ final class AppModel: ObservableObject {
             }
         }
     }
-    /// `willWrite` is the last point where cancelling or quitting keeps the old connection.
-    /// Credentials and settings are then written without suspension.
-    private func commit(_ candidate: Connection, secret: String?, initial: UsageSnapshot, willWrite: () throws -> Void = {}) async throws {
+    /// Once this starts the verified connection is stored even if the user cancels or quits.
+    private func commit(_ candidate: Connection, secret: String?, initial: UsageSnapshot) async throws {
         try initial.requireObservedUsage()
-        guard !terminating else { throw CancellationError() }
-        let old = settings.connections.first { $0.id == candidate.id }
-        let oldSnapshot = snapshot.providers.first { $0.connectionID == candidate.id }?.lastSuccess
-        if var paused = old { paused.enabled = false; await coordinator.replace(paused) }
+        guard !terminating, commitTask == nil else { throw CancellationError() }
+        let task = Task { try await store(candidate, secret: secret, initial: initial) }
+        commitTask = task
+        defer { commitTask = nil }
+        try await task.value
+    }
+    private func store(_ candidate: Connection, secret: String?, initial: UsageSnapshot) async throws {
+        await coordinator.pause(candidate.id)
         do {
-            let previous = try await secrets.loadDetached(candidate.id)
-            guard !terminating else { throw CancellationError() }
-            try willWrite()
-            if let secret { try secrets.save(secret, for: candidate.id) } else { try secrets.remove(candidate.id) }
             var updated = settings
             if let index = updated.connections.firstIndex(where: { $0.id == candidate.id }) { updated.connections[index] = candidate }
             else { updated.connections.append(candidate) }
-            do { try settingsStore.save(updated) }
-            catch {
-                if let previous { try secrets.save(previous, for: candidate.id) } else { try secrets.remove(candidate.id) }
-                throw error
+            try saveSettings(updated) {
+                if let secret { try secrets.save(secret, for: candidate.id) } else { try secrets.remove(candidate.id) }
             }
-            settings = updated; selectedConnectionID = candidate.id; accountName = candidate.accountName
+            selectedConnectionID = candidate.id; accountName = candidate.accountName
             await coordinator.replace(candidate, initial: initial)
         } catch {
-            if let old { await coordinator.replace(old, initial: oldSnapshot) }
+            await coordinator.resume(candidate.id)
             throw error
         }
+    }
+    /// Settings go first because they can be written back; the Keychain change comes last,
+    /// so a failure in either leaves the previous login and settings in place.
+    private func saveSettings(_ updated: ConnectionSettings, thenKeychain change: () throws -> Void) throws {
+        try settingsStore.save(updated)
+        do { try change() } catch {
+            try? settingsStore.save(settings) // If this fails too, the next save restores the file.
+            throw error
+        }
+        settings = updated
     }
     private func openAuthorizationURL(_ url: URL, provider: ProviderID) throws {
         let hosts: Set<String>
@@ -456,6 +478,8 @@ final class AppModel: ObservableObject {
         }
         loop?.cancel()
         cancelOAuth()
+        // A verified login is still being stored; the coordinator must drain the account first.
+        _ = await commitTask?.result
         // Cancelling the loop alone does not cancel the coordinator's unstructured
         // jobs. Stop admission and drain protected credential rotations as well.
         await coordinator.shutdown()
@@ -464,8 +488,9 @@ final class AppModel: ObservableObject {
         await oauthTask?.value
         loop = nil
     }
-    func connect(_ id: ProviderID, rawSecret: String, executable: URL?, organization: String?, codexHome: URL?) async {
-        guard !terminating, !settingsCorrupt, !busy else { return }; busy = true; message = nil; defer { busy = false }
+    /// Returns whether the connection was saved.
+    func connect(_ id: ProviderID, rawSecret: String, executable: URL?, organization: String?, codexHome: URL?) async -> Bool {
+        guard !terminating, !settingsCorrupt, !busy else { return false }; busy = true; message = nil; defer { busy = false }
         do {
             let credential = id.isCLI ? "" : try Credentials.validate(rawSecret, for: id)
             var candidate = connection(id)
@@ -478,12 +503,16 @@ final class AppModel: ObservableObject {
                 guard !choices.isEmpty else { throw UsageError.configuration("연결 가능한 Claude 조직이 없습니다.") }
                 organizations = choices
                 if choices.count == 1 { candidate.claudeOrganization = choices[0].id }
-                else if !choices.contains(where: { $0.id == organization }) { message = "아래에서 Claude 조직을 선택하고 다시 연결하세요."; return }
+                else if !choices.contains(where: { $0.id == organization }) { message = "아래에서 Claude 조직을 선택하고 다시 연결하세요."; return false }
             }
             let initial = try await Providers.make(id).fetch(context: FetchContext(connection: candidate, secrets: SuppliedSecret(credential), http: http))
-            try await commit(candidate, secret: id.isCLI ? nil : credential, initial: initial)
+            try await commit(candidate, secret: id.isCLI ? nil : Credentials.sealed(credential, for: id), initial: initial)
             message = "연결 완료 · 실측 사용량을 저장했습니다."
-        } catch { message = (error as? UsageError)?.localizedDescription ?? "연결 또는 저장 실패. 기존 연결은 유지됩니다." }
+            return true
+        } catch {
+            message = (error as? UsageError)?.localizedDescription ?? "연결 또는 저장 실패. 기존 연결은 유지됩니다."
+            return false
+        }
     }
     func disconnect(_ accountID: String) async {
         guard !terminating, !settingsCorrupt else { return }
@@ -491,16 +520,14 @@ final class AppModel: ObservableObject {
         guard !terminating, !busy else { return }
         busy = true
         defer { busy = false }
-        guard let account = settings.connections.first(where: { $0.id == accountID }) else { return }
+        guard settings.connections.contains(where: { $0.id == accountID }) else { return }
         do {
             // Drain this account only: no late refresh can recreate its Keychain item.
-            var paused = account; paused.enabled = false
-            await coordinator.replace(paused)
+            await coordinator.pause(accountID)
             guard !terminating else { return }
             var updated = settings; updated.connections.removeAll { $0.id == accountID }
             if updated.pinnedConnectionID == accountID { updated.pinnedConnectionID = nil }
-            try secrets.remove(accountID); try settingsStore.save(updated)
-            settings = updated
+            try saveSettings(updated) { try secrets.remove(accountID) }
             notifier.withdraw(accountIDs: [accountID])
             if selectedConnectionID == accountID { selectDefaultAccount() }
             do {
@@ -511,7 +538,10 @@ final class AppModel: ObservableObject {
                 snapshotCleanupPending = true
                 message = "계정과 전용 Keychain은 삭제했지만 저장된 사용량 표시를 모두 지우지 못했습니다. 표시 정리를 다시 시도하세요."
             }
-        } catch { message = "연결 해제 저장 실패. 이 계정의 자동 조회를 중지했습니다. 다시 시도하세요." }
+        } catch {
+            await coordinator.resume(accountID)
+            message = "계정을 삭제하지 못했습니다. 로그인과 연결은 그대로 유지됩니다. 디스크 공간과 Keychain 권한을 확인하고 다시 시도하세요."
+        }
     }
     func disconnectLocal(_ accountID: String) async {
         guard !terminating, !settingsCorrupt, !busy,

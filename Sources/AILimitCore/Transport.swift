@@ -60,7 +60,7 @@ public struct SecureHTTPTransport: HTTPTransport {
             guard let response = response as? HTTPURLResponse else { throw UsageError.transport }
             var data = Data(); for try await byte in bytes { guard data.count < 2 * 1024 * 1024 else { throw UsageError.malformed }; data.append(byte) }
             return HTTPResponse(status: response.statusCode, headers: response.allHeaderFields.reduce(into: [:]) { $0[String(describing: $1.key)] = String(describing: $1.value) }, body: data)
-        } catch let error as UsageError { throw error } catch is CancellationError { throw UsageError.cancelled } catch { throw UsageError.transport }
+        } catch let error as UsageError { throw error } catch is CancellationError { throw UsageError.cancelled } catch URLError.cancelled { throw UsageError.cancelled } catch URLError.timedOut { throw UsageError.timeout } catch { throw UsageError.transport }
     }
 }
 public struct ProcessRequest: Sendable {
@@ -73,9 +73,9 @@ public protocol UsageProvider: Sendable { var id: ProviderID { get }; func fetch
 public struct FetchContext: Sendable {
     public var connection: Connection; public var secrets: any SecretStore; public var http: any HTTPTransport; public var process: any ProcessRunning; public var now: @Sendable () -> Date
     /// Lets the coordinator give up its collection slot while a rotated token is stored.
-    var saveRotated: (@Sendable (String) async throws -> Void)?
+    var saveRotated: (@Sendable (String) async -> Void)?
     public init(connection: Connection, secrets: any SecretStore, http: any HTTPTransport = SecureHTTPTransport(), process: any ProcessRunning = SafeProcessRunner(), now: @escaping @Sendable () -> Date = { Date() }) { self.connection = connection; self.secrets = secrets; self.http = http; self.process = process; self.now = now }
-    public func secret() throws -> String { guard let value = try secrets.load(connection.id), !value.isEmpty else { throw UsageError.authentication }; return value }
+    public func secret() throws -> String { guard let value = try secrets.load(connection.id), !value.isEmpty else { throw UsageError.authentication }; return connection.directAuthentication == true ? value : try Credentials.unsealed(value, for: connection.provider) }
     public func execute(_ arguments: [String], timeout: TimeInterval = 30, rpc: Bool = false) async throws -> ProcessOutput { guard connection.enabled, connection.consentedAt != nil, let url = connection.executable else { throw UsageError.configuration("실행 파일 선택과 읽기 동의가 필요합니다.") }; return try await process.run(ProcessRequest(executable: url, arguments: arguments, timeout: timeout, codexRPC: rpc, codexHome: connection.codexHome)) }
     public func get(_ request: HTTPRequest) async throws -> Data { try await http.send(request).checked(now: now()) }
 }

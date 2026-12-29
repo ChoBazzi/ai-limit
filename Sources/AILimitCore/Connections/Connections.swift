@@ -150,7 +150,7 @@ public struct KeychainStore: SecretStore {
     private let service: String
     public init(service: String = "dev.bazzi.ai-limit.credentials") { self.service = service }
     private func query(_ accountID: String) -> [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: accountID] }
-    public func load(_ accountID: String) throws -> String? { var q = query(accountID); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne; var value: CFTypeRef?; let status = SecItemCopyMatching(q as CFDictionary, &value); if status == errSecItemNotFound { return nil }; guard status == errSecSuccess, let data = value as? Data, let secret = String(data: data, encoding: .utf8) else { throw UsageError.configuration("앱 전용 Keychain을 읽을 수 없습니다.") }; return secret }
+    public func load(_ accountID: String) throws -> String? { var q = query(accountID); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne; var value: CFTypeRef?; let status = SecItemCopyMatching(q as CFDictionary, &value); if status == errSecItemNotFound { return nil }; guard status == errSecSuccess, let data = value as? Data else { throw UsageError.configuration("앱 전용 Keychain을 읽을 수 없습니다.") }; /* A damaged record is an invalid login of this account, not a Keychain failure. */ return String(decoding: data, as: UTF8.self) }
     public func save(_ secret: String, for accountID: String) throws { let attributes = [kSecValueData as String: Data(secret.utf8)]; let status = SecItemUpdate(query(accountID) as CFDictionary, attributes as CFDictionary); if status == errSecItemNotFound { var q = query(accountID); q.merge(attributes) { _, new in new }; q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly; guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else { throw UsageError.configuration("Keychain 저장 실패") } } else if status != errSecSuccess { throw UsageError.configuration("Keychain 저장 실패") } }
     public func remove(_ accountID: String) throws { let status = SecItemDelete(query(accountID) as CFDictionary); guard status == errSecSuccess || status == errSecItemNotFound else { throw UsageError.configuration("Keychain 삭제 실패") } }
     public func removeAll() throws {
@@ -173,6 +173,19 @@ public final class PendingCredentialStore: SecretStore, @unchecked Sendable {
     public func removeAll() throws { lock.withLock { value = nil } }
 }
 public enum Credentials {
+    /// A pasted session carries no hint of its service. Storing the service with it keeps
+    /// an altered settings file from sending the session to another one.
+    private struct ManualSession: Codable { let provider: ProviderID; let session: String }
+    public static func sealed(_ session: String, for provider: ProviderID) throws -> String {
+        String(decoding: try JSONEncoder().encode(ManualSession(provider: provider, session: session)), as: UTF8.self)
+    }
+    /// Sessions saved by earlier versions have no envelope and are returned as they are.
+    static func unsealed(_ value: String, for provider: ProviderID) throws -> String {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any], object["provider"] != nil else { return value }
+        // This also rejects a direct login read through a connection altered to manual.
+        guard let saved = try? JSONDecoder().decode(ManualSession.self, from: Data(value.utf8)), saved.provider == provider else { throw UsageError.authentication }
+        return saved.session
+    }
     public static func validate(_ raw: String, for provider: ProviderID) throws -> String {
         guard provider == .windsurf || raw.rangeOfCharacter(from: .newlines) == nil else { throw UsageError.configuration("Cookie와 토큰에는 줄바꿈을 넣을 수 없습니다.") }
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines); guard !value.isEmpty else { throw UsageError.authentication }
@@ -192,7 +205,14 @@ public enum Credentials {
             guard Set(json.keys) == Set(keys), keys.allSatisfy({ json[$0].string.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.rangeOfCharacter(from: .newlines) == nil } ?? false }) else { throw UsageError.configuration("정확히 네 개의 devin 필드가 필요합니다.") }; return value
         case .grok:
             guard !value.hasPrefix("xai-"), !value.contains("="), !value.contains(";"), !value.contains(" "), !value.contains("{") else { throw UsageError.configuration("API 키나 Cookie가 아닌 Grok CLI bearer 값만 입력하세요.") }; return value
-        case .cursor: guard value.contains("=") else { throw UsageError.configuration("Cookie header를 입력하세요.") }; return value
+        case .cursor:
+            guard value.contains("=") else { throw UsageError.configuration("Cookie header를 입력하세요.") }
+            // The whole header is sent, so refuse one that belongs to another supported service.
+            let names = cookies(value).keys
+            guard names.contains("WorkosCursorSessionToken") || !names.contains(where: { $0 == "sessionKey" || $0.contains("authjs.session-token") || $0.hasPrefix("pplx.") }) else {
+                throw UsageError.configuration("다른 서비스의 Cookie입니다. cursor.com 요청의 Cookie header를 입력하세요.")
+            }
+            return value
         default: return value
         }
     }

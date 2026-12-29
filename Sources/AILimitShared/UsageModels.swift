@@ -216,25 +216,43 @@ public struct SharedSnapshot: Codable, Sendable {
     public var providers: [ProviderState]
     public var displayOrder: [String]
     public var usageOverview: UsageOverview?
+    public private(set) var skippedProviderCount = 0
     public init(updatedAt: Date, providers: [ProviderState], displayOrder: [String]? = nil, usageOverview: UsageOverview? = nil) {
         self.updatedAt = updatedAt; self.providers = providers; self.displayOrder = displayOrder ?? providers.map(\.id)
         self.usageOverview = usageOverview
     }
     private enum CodingKeys: String, CodingKey { case schemaVersion, updatedAt, providers, displayOrder, usageOverview }
+    private enum ProviderIdentityKey: String, CodingKey { case connectionID, provider }
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let version = try container.decode(Int.self, forKey: .schemaVersion)
         guard version == 1 || version == 2 else { throw CocoaError(.coderReadCorrupt) }
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         var states = try container.nestedUnkeyedContainer(forKey: .providers)
+        var ids = Set<String>()
+        var duplicates = Set<String>()
         providers = []
         while !states.isAtEnd {
-            providers.append(try ProviderState(from: states.superDecoder(), allowsLegacyIdentity: version == 1))
+            // Advance before decoding so a malformed row cannot stall iteration.
+            let row = try states.superDecoder()
+            let state = try? ProviderState(from: row, allowsLegacyIdentity: version == 1)
+            let id = state?.id ?? Self.providerIdentity(from: row, allowsLegacyIdentity: version == 1)
+            if let id, !ids.insert(id).inserted { duplicates.insert(id) }
+            if let state { providers.append(state) }
         }
-        displayOrder = try container.decode([String].self, forKey: .displayOrder)
-        usageOverview = try container.decodeIfPresent(UsageOverview.self, forKey: .usageOverview)
-        try validate()
+        if !duplicates.isEmpty { providers.removeAll { duplicates.contains($0.id) } }
+        skippedProviderCount = states.currentIndex - providers.count
+        displayOrder = (try? container.decode([String].self, forKey: .displayOrder)) ?? []
+        usageOverview = try? container.decodeIfPresent(UsageOverview.self, forKey: .usageOverview)
         displayOrder = orderedProviders().map(\.id)
+    }
+    private static func providerIdentity(from decoder: any Decoder, allowsLegacyIdentity: Bool) -> String? {
+        // A corrupt row can still make an otherwise valid identity ambiguous.
+        guard let row = try? decoder.container(keyedBy: ProviderIdentityKey.self) else { return nil }
+        if allowsLegacyIdentity && !row.contains(.connectionID) {
+            return (try? row.decode(ProviderID.self, forKey: .provider))?.rawValue
+        }
+        return try? row.decode(String.self, forKey: .connectionID)
     }
     public func encode(to encoder: any Encoder) throws {
         try validate()

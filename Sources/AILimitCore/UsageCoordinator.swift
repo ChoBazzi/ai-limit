@@ -106,6 +106,7 @@ public actor UsageCoordinator {
     private var generations: [String: Int] = [:]
     private var jobs: [String: Task<Void, Never>] = [:]
     private var transitioning: Set<String> = []
+    private var paused: Set<String> = []
     /// Generation for which the current or next job should also query the provider.
     private var remoteRequests: [String: Int] = [:]
     private struct Backoff { var failures: Int; var retryAt: Date; var authentication: Bool }
@@ -115,9 +116,10 @@ public actor UsageCoordinator {
     private var resetting = false
     private var overviewScans: [String: (generation: Int, facts: LocalOverviewFacts)] = [:]
     private var usageOverview: UsageOverview?
-    private let secrets: any SecretStore; private let http: any HTTPTransport; private let process: any ProcessRunning; private let now: @Sendable () -> Date; private let store: SnapshotStore; private let local = LocalUsageReader(); private let slots = FetchSlots(); private let changed: @Sendable (SharedSnapshot, SnapshotPublicationResult) -> Void
+    private var lastPublication: SnapshotPublicationResult?
+    private let secrets: RetainingSecretStore; private let http: any HTTPTransport; private let process: any ProcessRunning; private let now: @Sendable () -> Date; private let store: SnapshotStore; private let local = LocalUsageReader(); private let slots = FetchSlots(); private let changed: @Sendable (SharedSnapshot, SnapshotPublicationResult) -> Void
     public init(connections: [Connection], secrets: any SecretStore = KeychainStore(), http: any HTTPTransport = SecureHTTPTransport(), process: any ProcessRunning = SafeProcessRunner(), store: SnapshotStore = SnapshotStore(), now: @escaping @Sendable () -> Date = { Date() }, changed: @escaping @Sendable (SharedSnapshot, SnapshotPublicationResult) -> Void = { _, _ in }) {
-        self.secrets = secrets; self.http = http; self.process = process; self.store = store; self.now = now; self.changed = changed
+        self.secrets = secrets as? RetainingSecretStore ?? RetainingSecretStore(secrets); self.http = http; self.process = process; self.store = store; self.now = now; self.changed = changed
         // Ambiguous IDs must not choose one account's credentials or cached state arbitrarily.
         var seen: Set<String> = []; var duplicates: Set<String> = []
         for connection in connections where !seen.insert(connection.id).inserted { duplicates.insert(connection.id) }
@@ -131,12 +133,18 @@ public actor UsageCoordinator {
                       state.lastSuccess == nil || state.lastSuccess?.provider == connection.provider,
                       connection.enabled || connection.localConsentedAt != nil else { continue }
                 state.accountName = connection.accountName
+                // The app ended during a query, so the status before it is unknown.
+                if state.status == .loading { Self.markIncomplete(&state) }
                 let scopes: Set<String> = connection.localSource == .omp ? ["ompSession", "ompHistory"] : ["localSession", "localHistory"]
                 if connection.localConsentedAt == nil || state.localTokens.contains(where: { !scopes.contains($0.scope) }) { state.localTokens = []; state.localMessage = nil }
                 // A message without token scopes has no persisted source provenance.
                 if state.localTokens.isEmpty { state.localMessage = nil }
                 states[connection.id] = state
             }
+        }
+        // Nothing will ever be collected for these, but they are still the user's accounts.
+        for (id, connection) in self.connections where !connection.enabled && connection.localConsentedAt == nil {
+            states[id] = ProviderState(provider: connection.provider, connectionID: id, accountName: connection.accountName)
         }
     }
     private var orderedIDs: [String] { ProviderID.allCases.flatMap { provider in order.filter { connections[$0]?.provider == provider } } }
@@ -147,6 +155,8 @@ public actor UsageCoordinator {
         guard Connection.validID(id), !connection.accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               initial == nil || initial?.provider == connection.provider else { return }
         let localChanged = connections[id]?.provider != connection.provider || connections[id]?.localFolder != connection.localFolder || connections[id]?.localConsentedAt != connection.localConsentedAt || (connections[id]?.localSource ?? .native) != (connection.localSource ?? .native)
+        restoreRemoteIfLoading(id, generation: generations[id, default: 0])
+        paused.remove(id)
         generations[id, default: 0] += 1
         remoteCheckpoints.removeValue(forKey: id)
         backoffs.removeValue(forKey: id)
@@ -171,6 +181,24 @@ public actor UsageCoordinator {
         rebuildOverview()
         persist()
     }
+    /// Stops collecting one account and waits for its running query, so that its login can
+    /// be replaced or removed. What is known about the account and its retry delay stay.
+    public func pause(_ id: String) async {
+        guard connections[id] != nil else { return }
+        paused.insert(id)
+        let previous = generations[id, default: 0]
+        restoreRemoteIfLoading(id, generation: previous)
+        generations[id] = previous + 1
+        remoteCheckpoints.removeValue(forKey: id)
+        if let scan = overviewScans[id] { overviewScans[id] = (previous + 1, scan.facts) }
+        let job = jobs[id]
+        job?.cancel()
+        await job?.value
+        if generations[id] == previous + 1 { jobs.removeValue(forKey: id) }
+        persist()
+    }
+    /// The login was not changed after all.
+    public func resume(_ id: String) { paused.remove(id) }
     /// The caller has already durably removed local consent. Finish cleanup even
     /// after shutdown admission closes, without recreating a deleted account.
     public func revokeLocalConsent(_ accountID: String) async throws {
@@ -218,11 +246,13 @@ public actor UsageCoordinator {
            checkpoint.remote.status != .loading {
             checkpoint.remote.restore(into: &state)
         } else {
-            // A persisted loading state has no reliable prior authentication state.
-            state.status = .unavailable
-            state.message = "조회 미완료 · 새로고침 필요"
+            Self.markIncomplete(&state)
         }
         states[id] = state
+    }
+    private static func markIncomplete(_ state: inout ProviderState) {
+        state.status = .unavailable
+        state.message = "조회 미완료 · 새로고침 필요"
     }
     public func rename(_ accountID: String, accountName: String) async {
         guard !stopped, !resetting, !accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, connections[accountID] != nil else { return }
@@ -234,6 +264,7 @@ public actor UsageCoordinator {
     /// could not be cleaned; `cleanSnapshotCopies()` retries without touching accounts.
     public func disconnect(_ id: String) async throws {
         guard !stopped, !resetting else { return }
+        paused.remove(id)
         generations[id, default: 0] += 1
         remoteCheckpoints.removeValue(forKey: id)
         backoffs.removeValue(forKey: id)
@@ -267,7 +298,7 @@ public actor UsageCoordinator {
     public func cleanStaleSnapshotCopies() throws {
         let hasLocalConsent = connections.values.contains { $0.localConsentedAt != nil }
         let stale = store.copies.contains { copy in
-            guard let copy else { return true }
+            guard let copy, copy.skippedProviderCount == 0 else { return true }
             return (copy.usageOverview != nil && !hasLocalConsent) || copy.providers.contains { state in
                 guard let connection = connections[state.connectionID] else { return true }
                 return connection.localConsentedAt == nil && !state.localTokens.isEmpty
@@ -283,6 +314,7 @@ public actor UsageCoordinator {
         for task in pending { task.cancel() }
         for task in pending { await task.value }
         jobs.removeAll()
+        for id in secrets.unsavedIDs { await secrets.retryUnsaved(id) }
         // Cancelled jobs restored their state in memory only; do not leave the widget "loading".
         if !pending.isEmpty { persist() }
     }
@@ -298,7 +330,7 @@ public actor UsageCoordinator {
         for task in pending { task.cancel() }
         connections.removeAll(); order.removeAll(); states.removeAll()
         overviewScans.removeAll(); usageOverview = nil
-        remoteCheckpoints.removeAll(); backoffs.removeAll()
+        remoteCheckpoints.removeAll(); backoffs.removeAll(); paused.removeAll()
         for task in pending { await task.value }
         jobs.removeAll(); transitioning.removeAll()
         for id in ids { await local.forget(id) }
@@ -316,7 +348,7 @@ public actor UsageCoordinator {
         guard !stopped, !resetting, !Task.isCancelled else { return [] }
         var pending: [Task<Void, Never>] = []
         for id in orderedIDs where only == nil || only == id {
-            guard !transitioning.contains(id), let connection = connections[id] else { continue }
+            guard !transitioning.contains(id), !paused.contains(id), let connection = connections[id] else { continue }
             let generation = generations[id, default: 0]
             let wantsRemote = connection.enabled && connection.consentedAt != nil && !isBackingOff(id, trigger: trigger)
             guard wantsRemote || connection.localConsentedAt != nil else { continue }
@@ -374,23 +406,24 @@ public actor UsageCoordinator {
         let id = connection.id
         guard isCurrent(id, generation), (state.retryAfter ?? .distantPast) <= now() else { return }
         remoteCheckpoints[id] = (generation, RemoteCheckpoint(state))
-        state.status = .loading; state.lastAttemptAt = now(); states[id] = state; persist()
+        state.status = .loading; state.lastAttemptAt = now(); states[id] = state
+        // Saved copies keep the last result meanwhile, so there is nothing new to write.
+        if let lastPublication, state.lastSuccess != nil { changed(current(), lastPublication) } else { persist() }
         do {
             // Read the secret before taking a slot: an unanswered Keychain prompt must
             // not occupy collection capacity shared with other accounts.
-            var store = secrets
+            var store: any SecretStore = secrets
             if connection.directAuthentication == true || !connection.provider.isCLI {
                 store = PrefetchedSecret(accountID: id, value: try await secrets.loadDetached(id), store: secrets)
+                if secrets.hasUnsaved(id) { await secrets.retryUnsaved(id) }
             }
             guard await slots.acquire() else { return }
             var context = FetchContext(connection: connection, secrets: store, http: http, process: process, now: now)
             context.saveRotated = { [secrets, slots] value in
                 // Runs in the uncancelled rotation task, so the slot is always taken back.
                 await slots.release()
-                let saved: Result<Void, any Error>
-                do { saved = .success(try await secrets.saveDetached(value, for: id)) } catch { saved = .failure(error) }
+                await secrets.saveRotated(value, for: id)
                 _ = await slots.acquire()
-                try saved.get()
             }
             let result: Result<UsageSnapshot, any Error>
             do { result = .success(try await Providers.make(connection.provider).fetch(context: context)) }
@@ -398,6 +431,7 @@ public actor UsageCoordinator {
             await slots.release()
             let value = try result.get()
             state.lastSuccess = value; state.status = .ready; state.message = value.windows.isEmpty && value.balances.isEmpty ? "사용량 미제공" : nil; state.retryAfter = nil
+            if secrets.hasUnsaved(id) { state.message = "새 로그인 정보를 Keychain에 저장하지 못했습니다. 앱을 종료하면 다시 로그인해야 할 수 있으니 Keychain 접근을 허용하세요." }
             if isCurrent(id, generation) { backoffs.removeValue(forKey: id) }
         } catch {
             state.message = (error as? UsageError)?.localizedDescription ?? "조회 실패"
@@ -431,18 +465,23 @@ public actor UsageCoordinator {
         usageOverview = LocalUsageOverview.aggregate(scans, now: now(), awaitingScans: scans.count < expected)
     }
     private func publishAllCopies() throws {
-        let value = current()
-        do {
-            let shared = try store.writeAllCopies(value)
-            changed(value, shared ? .shared : .appOnly)
-        } catch {
-            changed(value, .failed)
-            throw error
-        }
+        do { publish(try store.writeAllCopies(stored()) ? .shared : .appOnly) }
+        catch { publish(.failed); throw error }
     }
     private func persist() {
-        let value = current()
-        do { let shared = try store.write(value); changed(value, shared ? .shared : .appOnly) }
-        catch { changed(value, .failed) }
+        do { publish(try store.write(stored()) ? .shared : .appOnly) } catch { publish(.failed) }
+    }
+    private func publish(_ result: SnapshotPublicationResult) {
+        lastPublication = result
+        changed(current(), result)
+    }
+    /// The widget can read a copy at any moment. A query in progress must not replace the
+    /// last known state there, where it would stay visible until the next reload.
+    private func stored() -> SharedSnapshot {
+        var value = current()
+        for index in value.providers.indices where value.providers[index].status == .loading && value.providers[index].lastSuccess != nil {
+            if let checkpoint = remoteCheckpoints[value.providers[index].id], checkpoint.remote.status != .loading { checkpoint.remote.restore(into: &value.providers[index]) }
+        }
+        return value
     }
 }

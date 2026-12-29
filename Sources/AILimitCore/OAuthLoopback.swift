@@ -55,6 +55,7 @@ private actor LoopbackSession {
                 Task {
                     if case .ready = state { await self?.ready() }
                     if case .failed = state { await self?.stop(UsageError.configuration("인증 콜백 포트를 사용할 수 없습니다. 다른 로그인 창을 닫고 다시 시도하세요.")) }
+                    if case .cancelled = state { await self?.listenerDidCancel() }
                 }
             }
             listener.newConnectionHandler = { [weak self] connection in Task { await self?.accept(connection) } }
@@ -123,8 +124,12 @@ private actor LoopbackSession {
     private func finish(_ result: Result<URL, any Error>) {
         guard outcome == nil else { return }
         outcome = result
-        listener.cancel(); listener.stateUpdateHandler = nil; listener.newConnectionHandler = nil
         for connection in connections.values { connection.cancel() }; connections.removeAll()
-        continuation?.resume(with: result); continuation = nil
+        listener.cancel()
+    }
+    private func listenerDidCancel() {
+        listener.stateUpdateHandler = nil; listener.newConnectionHandler = nil
+        // The caller must be able to bind the same port as soon as authorization returns.
+        if let outcome { continuation?.resume(with: outcome); continuation = nil }
     }
 }
