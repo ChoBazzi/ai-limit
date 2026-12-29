@@ -20,7 +20,7 @@ public struct QuotaAlert: Sendable {
                 return parts.joined(separator: " · ")
             }
         }
-        if includeRecoveries { lines += recoveries.map { $0.title + " 회복 · " + UsageFormat.compactQuota($0) } }
+        if includeRecoveries { lines += recoveries.map { String(localized: "\($0.title) 회복 · \(UsageFormat.compactQuota($0))") } }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 }

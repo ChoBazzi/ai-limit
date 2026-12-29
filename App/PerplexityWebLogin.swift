@@ -30,7 +30,7 @@ final class PerplexityWebLogin: NSObject, NSWindowDelegate, WKNavigationDelegate
 
     func signIn() async throws -> DirectCredential {
         guard attempt == nil else {
-            throw UsageError.configuration("Perplexity 로그인이 이미 진행 중입니다.")
+            throw UsageError.configuration(String(localized: "Perplexity 로그인이 이미 진행 중입니다."))
         }
         try Task.checkCancellation()
         let id = UUID()
@@ -57,7 +57,7 @@ final class PerplexityWebLogin: NSObject, NSWindowDelegate, WKNavigationDelegate
                 self.deadline = Task { [weak self] in
                     do { try await Task.sleep(for: .seconds(600)) }
                     catch { return }
-                    self?.finish(.failure(UsageError.unavailable("Perplexity 로그인 제한 시간(10분)이 지났습니다. 다시 연결하세요.")), id: id)
+                    self?.finish(.failure(UsageError.unavailable(String(localized: "Perplexity 로그인 제한 시간(10분)이 지났습니다. 다시 연결하세요."))), id: id)
                 }
             }
         } onCancel: {
@@ -91,21 +91,21 @@ final class PerplexityWebLogin: NSObject, NSWindowDelegate, WKNavigationDelegate
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 760),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = "AI Limit · Perplexity 로그인"
+        window.title = String(localized: "AI Limit · Perplexity 로그인")
         window.minSize = NSSize(width: 620, height: 580)
         window.isReleasedWhenClosed = false
         window.delegate = self
         self.window = window
 
         let caveat = NSTextField(wrappingLabelWithString:
-            "이 임시 창에서 직접 로그인하세요. 다른 앱·브라우저의 계정은 읽지 않습니다. 세션은 사용량 조회보다 넓은 계정 권한을 가질 수 있습니다. Google·Apple 또는 기업 SSO가 내장 브라우저를 차단할 수 있습니다. 이 경우 지원되는 이메일 로그인을 사용하거나 취소하세요. 10분 후 자동 종료됩니다.")
+            String(localized: "이 임시 창에서 직접 로그인하세요. 다른 앱·브라우저의 계정은 읽지 않습니다. 세션은 사용량 조회보다 넓은 계정 권한을 가질 수 있습니다. Google·Apple 또는 기업 SSO가 내장 브라우저를 차단할 수 있습니다. 이 경우 지원되는 이메일 로그인을 사용하거나 취소하세요. 10분 후 자동 종료됩니다."))
         caveat.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         caveat.textColor = .secondaryLabelColor
-        let status = NSTextField(labelWithString: "www.perplexity.ai · 로그인 대기 중")
+        let status = NSTextField(labelWithString: String(localized: "www.perplexity.ai · 로그인 대기 중"))
         status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         status.lineBreakMode = .byTruncatingTail
         self.statusLabel = status
-        let cancel = NSButton(title: "로그인 취소", target: self, action: #selector(cancelPressed(_:)))
+        let cancel = NSButton(title: String(localized: "로그인 취소"), target: self, action: #selector(cancelPressed(_:)))
         cancel.keyEquivalent = "\u{1b}"
         let footer = NSStackView(views: [status, cancel])
         footer.orientation = .horizontal
@@ -191,7 +191,7 @@ final class PerplexityWebLogin: NSObject, NSWindowDelegate, WKNavigationDelegate
             previousCandidate = candidate.header
             return
         }
-        statusLabel?.stringValue = "Perplexity 세션 확인 중 · 사용량 확인 후 연결됩니다"
+        statusLabel?.stringValue = String(localized: "Perplexity 세션 확인 중 · 사용량 확인 후 연결됩니다")
         let response = try await SecureHTTPTransport().send(HTTPRequest(
             "https://www.perplexity.ai/api/auth/session",
             headers: ["Cookie": candidate.header, "Accept": "application/json",
@@ -287,7 +287,7 @@ final class PerplexityWebLogin: NSObject, NSWindowDelegate, WKNavigationDelegate
               !navigationAction.shouldPerformDownload else {
             decisionHandler(.cancel)
             if navigationAction.targetFrame?.isMainFrame != false, let attempt {
-                finish(.failure(UsageError.unavailable("허용되지 않는 로그인 이동 또는 다운로드가 차단되었습니다. 지원되는 이메일 로그인을 사용하세요.")), id: attempt)
+                finish(.failure(UsageError.unavailable(String(localized: "허용되지 않는 로그인 이동 또는 다운로드가 차단되었습니다. 지원되는 이메일 로그인을 사용하세요."))), id: attempt)
             }
             return
         }
@@ -316,7 +316,7 @@ final class PerplexityWebLogin: NSObject, NSWindowDelegate, WKNavigationDelegate
               disposition?.contains("attachment") != true else {
             decisionHandler(.cancel)
             if navigationResponse.isForMainFrame, let attempt {
-                finish(.failure(UsageError.unavailable("로그인 응답 또는 다운로드가 차단되었습니다.")), id: attempt)
+                finish(.failure(UsageError.unavailable(String(localized: "로그인 응답 또는 다운로드가 차단되었습니다."))), id: attempt)
             }
             return
         }
@@ -331,7 +331,7 @@ final class PerplexityWebLogin: NSObject, NSWindowDelegate, WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard webView === self.webView else { return }
-        statusLabel?.stringValue = "\(webView.url?.host ?? "Perplexity") · 로그인 진행 중"
+        statusLabel?.stringValue = String(localized: "\(webView.url?.host ?? "Perplexity") · 로그인 진행 중")
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
@@ -348,11 +348,11 @@ final class PerplexityWebLogin: NSObject, NSWindowDelegate, WKNavigationDelegate
         let error = error as NSError
         // Cancellation is normal when redirecting a permitted popup into this view.
         guard !(error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled), let attempt else { return }
-        finish(.failure(UsageError.unavailable("Perplexity 로그인 페이지를 열 수 없습니다. 네트워크 또는 내장 브라우저 제한을 확인하세요.")), id: attempt)
+        finish(.failure(UsageError.unavailable(String(localized: "Perplexity 로그인 페이지를 열 수 없습니다. 네트워크 또는 내장 브라우저 제한을 확인하세요."))), id: attempt)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === self.webView, let attempt else { return }
-        finish(.failure(UsageError.unavailable("로그인 웹 프로세스가 종료되었습니다. 다시 연결하세요.")), id: attempt)
+        finish(.failure(UsageError.unavailable(String(localized: "로그인 웹 프로세스가 종료되었습니다. 다시 연결하세요."))), id: attempt)
     }
 }

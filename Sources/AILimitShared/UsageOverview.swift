@@ -3,7 +3,7 @@ import Foundation
 public enum UsagePeriod: String, Codable, Sendable, CaseIterable, Identifiable {
     case week, month
     public var id: String { rawValue }
-    public var title: String { self == .week ? "이번 주" : "이번 달" }
+    public var title: String { self == .week ? String(localized: "이번 주") : String(localized: "이번 달") }
     public func interval(containing date: Date, calendar: Calendar = .current) -> DateInterval? {
         var calendar = calendar
         calendar.firstWeekday = 2

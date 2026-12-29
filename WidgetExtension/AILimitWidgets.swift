@@ -27,7 +27,7 @@ struct UsageWidgetView: View {
                 Label("AI Limit", systemImage: "gauge.with.dots.needle.67percent")
                     .symbolRenderingMode(.hierarchical).foregroundStyle(.indigo).font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Label(entry.selection.isEmpty ? "앱을 열어 연결 상태 확인" : "선택한 계정의 연결 상태 확인", systemImage: "link.badge.plus").font(.callout)
+                Label(entry.selection.isEmpty ? String(localized: "앱을 열어 연결 상태 확인") : String(localized: "선택한 계정의 연결 상태 확인"), systemImage: "link.badge.plus").font(.callout)
                 Spacer()
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: family == .systemSmall ? 1 : 2), alignment: .leading, spacing: family == .systemMedium ? 1 : 2) {
@@ -65,11 +65,11 @@ struct UsageWidgetView: View {
                     if state.provider == .codex {
                         HStack(spacing: 2) {
                             Text("리셋권")
-                            Text(usage?.resetCredits.map { "\(String($0.availableCount))개" } ?? "—")
+                            Text(usage?.resetCredits.map { String(localized: "\(String($0.availableCount))개") } ?? "—")
                                 .monospacedDigit().privacySensitive()
                         }
                         .foregroundStyle(historical ? Color.secondary : Color.primary)
-                        .help(privacyRedacted ? "리셋권" : UsageFormat.resetCreditsSummary(usage))
+                        .help(privacyRedacted ? String(localized: "리셋권") : UsageFormat.resetCreditsSummary(usage))
                     }
                     if state.status != .ready {
                         let status = UsageFormat.connectionStatusPresentation(state.status)
@@ -77,7 +77,7 @@ struct UsageWidgetView: View {
                             .foregroundStyle([.needsAuthentication, .failed, .unavailable].contains(state.status) ? quotaAccent(.low) : Color.secondary)
                     }
                     if historical {
-                        Text("이전 관찰").foregroundStyle(.secondary).help(privacyRedacted ? "이전 관찰" : issue ?? "")
+                        Text("이전 관찰").foregroundStyle(.secondary).help(privacyRedacted ? String(localized: "이전 관찰") : issue ?? "")
                     }
                 }.font(.system(size: 10, weight: .semibold)).lineLimit(1)
             }
@@ -114,7 +114,7 @@ struct UsageWidgetView: View {
                             }
                             .font(.system(size: 11, weight: .semibold)).monospacedDigit()
                             .foregroundStyle(historical ? Color.secondary : Color.primary)
-                            .privacySensitive().help(privacyRedacted ? "리셋" : UsageFormat.resetLabel(window, at: entry.date))
+                            .privacySensitive().help(privacyRedacted ? String(localized: "리셋") : UsageFormat.resetLabel(window, at: entry.date))
                         }
                     }
                 }
@@ -135,7 +135,7 @@ struct UsageWidgetView: View {
                 }
                 .font(.system(size: 10, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(historical ? Color.secondary : Color.primary)
-                .help(privacyRedacted ? "리셋" : selected.title + " · " + UsageFormat.resetLabel(selected, at: entry.date))
+                .help(privacyRedacted ? String(localized: "리셋") : selected.title + " · " + UsageFormat.resetLabel(selected, at: entry.date))
             }
             if !state.localTokens.isEmpty || state.localMessage != nil {
                 localSummary(state)
@@ -156,7 +156,7 @@ struct UsageWidgetView: View {
         .padding(.horizontal, family == .systemSmall ? 0 : 4)
         .background(Color.secondary.opacity(family == .systemSmall ? 0 : 0.06), in: RoundedRectangle(cornerRadius: 6))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(overflow > 0 ? "\(accessibilitySummary(state)), 외 \(String(overflow))개 계정" : accessibilitySummary(state))
+        .accessibilityLabel(overflow > 0 ? String(localized: "\(accessibilitySummary(state)), 외 \(String(overflow))개 계정") : accessibilitySummary(state))
     }
     private func resetLine(_ title: String, countdown: String, extraWindows: Int) -> some View {
         HStack(spacing: 2) {
@@ -171,7 +171,7 @@ struct UsageWidgetView: View {
             if let summary = state.localTokens.first(where: { $0.scope == "localSession" || $0.scope == "ompSession" }) ?? state.localTokens.first {
                 let value = Text(compactTokens(summary.counters)).monospacedDigit().lineLimit(1).truncationMode(.middle)
                 HStack(spacing: 2) {
-                    Text(summary.scope == "ompSession" || summary.scope == "ompHistory" ? "OMP" : "로컬").fixedSize()
+                    Text(summary.scope == "ompSession" || summary.scope == "ompHistory" ? "OMP" : String(localized: "로컬")).fixedSize()
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 2) {
                             Text(localScope(summary))
@@ -188,22 +188,22 @@ struct UsageWidgetView: View {
             }
         }
         .font(.system(size: 10)).foregroundStyle(.secondary)
-        .help(privacyRedacted ? "로컬 기록" : UsageFormat.localTokens(state, at: entry.date))
+        .help(privacyRedacted ? String(localized: "로컬 기록") : UsageFormat.localTokens(state, at: entry.date))
     }
     private func localScope(_ summary: TokenSummary) -> String {
-        if summary.scope == "localSession" || summary.scope == "ompSession" { return "최근 세션" }
-        if let start = summary.periodStart, Calendar.current.isDate(start, inSameDayAs: entry.date) { return "오늘" }
+        if summary.scope == "localSession" || summary.scope == "ompSession" { return String(localized: "최근 세션") }
+        if let start = summary.periodStart, Calendar.current.isDate(start, inSameDayAs: entry.date) { return String(localized: "오늘") }
         if let start = summary.periodStart, let end = summary.periodEnd,
-           Calendar.current.dateComponents([.day], from: start, to: end).day == 7 { return "최근 7일" }
-        return "기록"
+           Calendar.current.dateComponents([.day], from: start, to: end).day == 7 { return String(localized: "최근 7일") }
+        return String(localized: "기록")
     }
     private func compactTokens(_ counters: TokenCounters) -> String {
-        if let total = counters.total { return "\(total.formatted(.number.notation(.compactName))) 토큰" }
+        if let total = counters.total { return String(localized: "\(total.formatted(.number.notation(.compactName))) 토큰") }
         switch (counters.input, counters.output) {
-        case let (.some(input), .some(output)): return "입력 \(input.formatted(.number.notation(.compactName))) · 출력 \(output.formatted(.number.notation(.compactName)))"
-        case let (.some(input), .none): return "입력 \(input.formatted(.number.notation(.compactName)))"
-        case let (.none, .some(output)): return "출력 \(output.formatted(.number.notation(.compactName)))"
-        case (.none, .none): return "토큰 미제공"
+        case let (.some(input), .some(output)): return String(localized: "입력 \(input.formatted(.number.notation(.compactName))) · 출력 \(output.formatted(.number.notation(.compactName)))")
+        case let (.some(input), .none): return String(localized: "입력 \(input.formatted(.number.notation(.compactName)))")
+        case let (.none, .some(output)): return String(localized: "출력 \(output.formatted(.number.notation(.compactName)))")
+        case (.none, .none): return String(localized: "토큰 미제공")
         }
     }
     private func quotaColor(_ window: QuotaWindow, historical: Bool) -> Color {
@@ -227,9 +227,9 @@ struct UsageWidgetView: View {
     }
     private func warningCaption(_ window: QuotaWindow) -> String? {
         switch UsageFormat.level(window) {
-        case .low: return "임박"
-        case .exhausted: return "소진"
-        case .exceeded: return "초과"
+        case .low: return String(localized: "임박")
+        case .exhausted: return String(localized: "소진")
+        case .exceeded: return String(localized: "초과")
         default: return nil
         }
     }
@@ -238,8 +238,8 @@ struct UsageWidgetView: View {
         if privacyRedacted { return state.provider.title + ", " + status }
         var result = state.displayTitle + ", " + status
         result += ", " + (state.lastSuccess.map {
-            "관찰 \($0.fetchedAt.formatted(date: .abbreviated, time: .shortened))"
-        } ?? "아직 관찰 없음")
+            String(localized: "관찰 \($0.fetchedAt.formatted(date: .abbreviated, time: .shortened))")
+        } ?? String(localized: "아직 관찰 없음"))
         if let issue = UsageFormat.observationIssue(state, at: entry.date) { result += ", " + issue }
         if let usage = state.lastSuccess {
             for window in usage.windows {
@@ -252,16 +252,16 @@ struct UsageWidgetView: View {
                     result += ", " + reset
                     if window.resetsAt != nil && window.resetPrecision != .dateOnly
                         || window.resetPrecision == .dateOnly && window.hasResetElapsed(at: entry.date) {
-                        result += " · " + "시각 미제공"
+                        result += " · " + String(localized: "시각 미제공")
                     }
                 }
                 if let note = window.resetDescription { result += ", " + note }
             }
             for balance in usage.balances { result += ", " + balance.title + " " + UsageFormat.amount(balance.amount, unit: balance.unit) }
-        } else { result += ", " + "사용량 미제공" }
+        } else { result += ", " + String(localized: "사용량 미제공") }
         if !state.localTokens.isEmpty || state.localMessage != nil {
             result += ", " + UsageFormat.localTokens(state, at: entry.date)
-            result += ", " + "이 Mac의 로컬 기록이며 원격 계정 전체 사용량이 아닙니다"
+            result += ", " + String(localized: "이 Mac의 로컬 기록이며 원격 계정 전체 사용량이 아닙니다")
             if let message = state.localMessage { result += ", " + message }
         }
         if state.provider == .codex { result += ", " + UsageFormat.resetCreditsSummary(state.lastSuccess) }

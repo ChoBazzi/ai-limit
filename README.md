@@ -1,6 +1,6 @@
 # AI Limit
 
-macOS 14 이상에서 개인 AI 구독과 코딩 도구의 **보고된 사용량**을 보여 주는 Swift 6 메뉴 막대 앱과 WidgetKit 확장입니다. 한국어 UI, 라이트/다크/시스템 테마, **서비스별 여러 계정**, 계정별 연결 동의와 선택적 로컬 토큰 보기를 제공합니다.
+macOS 14 이상에서 개인 AI 구독과 코딩 도구의 **보고된 사용량**을 보여 주는 Swift 6 메뉴 막대 앱과 WidgetKit 확장입니다. 한국어·영어 UI(macOS 언어 설정을 따름), 라이트/다크/시스템 테마, **서비스별 여러 계정**, 계정별 연결 동의와 선택적 로컬 토큰 보기를 제공합니다.
 
 **현재 검증 범위:** 9개 공급자의 합성 계약 fixture, 상태/보안/로컬 기록 회귀 테스트, unsigned 앱·확장 빌드, 실제 macOS 메뉴/설정 앱 실행을 검증했습니다. **Antigravity만 실제 `agy` 1.6.4 로그인으로 조회를 확인**했고 나머지 공급자의 실계정은 미검증입니다. Apple Team 서명을 사용한 실제 App Group 공유·WidgetKit 갤러리 등록은 미검증입니다.
 
@@ -259,7 +259,7 @@ Gemini 웹에는 [쿠키 기반 quota RPC](https://github.com/HanaokaYuzu/Gemini
 
 ## 소스 구성과 계약 근거
 
-`Sources/AILimitShared`는 Codable 모델·표시 함수·widget reader, `Sources/AILimitCore`는 연결/보안 transport/9개 adapter/coordinator/local scanner, `App`은 SwiftUI 메뉴·설정, `WidgetExtension`은 AppIntent 기반 확장입니다. `Tests/AILimitCoreTests/Fixtures`의 응답은 공개 계약을 바탕으로 만든 비밀 없는 합성 자료이며 Release 앱에는 포함하지 않습니다.
+`Sources/AILimitShared`는 Codable 모델·표시 함수·widget reader, `Sources/AILimitCore`는 연결/보안 transport/9개 adapter/coordinator/local scanner, `App`은 SwiftUI 메뉴·설정, `WidgetExtension`은 AppIntent 기반 확장입니다. 코드의 한국어 문구가 번역 키이고 영어는 `App/Localizable.xcstrings`에 있으며 앱과 위젯이 함께 사용합니다. `Tests/AILimitCoreTests/Fixtures`의 응답은 공개 계약을 바탕으로 만든 비밀 없는 합성 자료이며 Release 앱에는 포함하지 않습니다.
 
 주요 공개 근거(비공식 endpoint의 가용성을 보증하지 않음):
 [Codex 공식 transport](https://learn.chatgpt.com/docs/app-server), [Codex account 타입](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/v2/account.rs), [Claude notes](https://github.com/steipete/CodexBar/blob/main/docs/claude.md), [Antigravity usage parser](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBarCore/Providers/Antigravity/AntigravityQuotaSummaryParser.swift), [Cursor 단위](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBarCore/Providers/Cursor/CursorStatusProbe%2BUsageSummary.swift), [gh api](https://cli.github.com/manual/gh_api), [Copilot 계약](https://github.com/steipete/CodexBar/blob/main/docs/copilot.md), [Windsurf wire 계약](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBarCore/Providers/Windsurf/WindsurfWebFetcher.swift), [Perplexity 필드](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBarCore/Resources/Plugins/perplexity.js), [Grok 제약](https://github.com/steipete/CodexBar/blob/main/docs/grok.md), [Kiro 출력](https://github.com/steipete/CodexBar/blob/main/docs/kiro.md), [WidgetKit 갱신 예산](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date).

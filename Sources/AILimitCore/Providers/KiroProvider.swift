@@ -11,7 +11,7 @@ public struct KiroProvider: UsageProvider {
         if text.range(of: #"(?i)(please (?:log|sign) in|not (?:logged|signed) in|login required|authentication failed)"#, options: .regularExpression) != nil { throw UsageError.authentication }
         func capture(_ pattern: String) -> [String]? { guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]), let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }; return (1..<match.numberOfRanges).map { (text as NSString).substring(with: match.range(at: $0)) } }
         func number(_ value: String) throws -> Decimal { guard let number = Decimal(string: value.replacingOccurrences(of: ",", with: "")), !number.isNaN, number >= 0 else { throw UsageError.malformed }; return number }
-        let plan = capture(#"Plan:\s*([^|\n]+)"#)?.first?.trimmingCharacters(in: .whitespaces) ?? (text.localizedCaseInsensitiveContains("managed by") ? "조직 관리 플랜" : nil)
+        let plan = capture(#"Plan:\s*([^|\n]+)"#)?.first?.trimmingCharacters(in: .whitespaces) ?? (text.localizedCaseInsensitiveContains("managed by") ? String(localized: "조직 관리 플랜") : nil)
         var resetDate: ResetCalendarDate?
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
@@ -27,8 +27,8 @@ public struct KiroProvider: UsageProvider {
             } else { resetDate = ResetCalendarDate(date) }
         }
         var windows: [QuotaWindow] = []
-        if let pair = capture(#"\(([\d,.]+)\s+of\s+([\d,.]+)\s+covered in plan\)"#) { windows.append(QuotaWindow(id: "monthly", title: "월간 크레딧", used: try number(pair[0]), limit: try number(pair[1]), unit: .credits, resetPrecision: .dateOnly, resetDate: resetDate, resetDescription: resetDate == nil ? nil : "날짜 단위 리셋(정확한 시각 미제공)")) }
-        if let pair = capture(#"Bonus[\s\S]*?([\d,.]+)\s*/\s*([\d,.]+)\s+credits used"#) { let days = capture(#"expires in\s+(\d+)\s+days"#)?.first.flatMap(Int.init); windows.append(QuotaWindow(id: "bonus", title: "보너스 크레딧", used: try number(pair[0]), limit: try number(pair[1]), unit: .credits, resetsAt: days.flatMap { calendar.date(byAdding: .day, value: $0, to: context.now()) }, resetPrecision: .approximate, resetDescription: days.map { "약 \($0)일 후 만료" })) }
+        if let pair = capture(#"\(([\d,.]+)\s+of\s+([\d,.]+)\s+covered in plan\)"#) { windows.append(QuotaWindow(id: "monthly", title: String(localized: "월간 크레딧"), used: try number(pair[0]), limit: try number(pair[1]), unit: .credits, resetPrecision: .dateOnly, resetDate: resetDate, resetDescription: resetDate == nil ? nil : String(localized: "날짜 단위 리셋(정확한 시각 미제공)"))) }
+        if let pair = capture(#"Bonus[\s\S]*?([\d,.]+)\s*/\s*([\d,.]+)\s+credits used"#) { let days = capture(#"expires in\s+(\d+)\s+days"#)?.first.flatMap(Int.init); windows.append(QuotaWindow(id: "bonus", title: String(localized: "보너스 크레딧"), used: try number(pair[0]), limit: try number(pair[1]), unit: .credits, resetsAt: days.flatMap { calendar.date(byAdding: .day, value: $0, to: context.now()) }, resetPrecision: .approximate, resetDescription: days.map { String(localized: "약 \(String($0))일 후 만료") })) }
         guard plan != nil || !windows.isEmpty else { throw UsageError.malformed }
         return snapshot(id, context, plan: plan, windows: windows)
     }

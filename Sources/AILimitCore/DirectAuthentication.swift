@@ -66,7 +66,7 @@ extension UsageSnapshot {
     /// A connection may replace saved credentials only after real usage was observed.
     public func requireObservedUsage() throws {
         guard !balances.isEmpty || windows.contains(where: { $0.usedPercent != nil || $0.used != nil || $0.remaining != nil || $0.unlimited }) else {
-            throw UsageError.unavailable("로그인은 되었지만 이 계정의 사용량이 제공되지 않습니다. 권한·플랜·서비스 접근 제한을 확인하세요.")
+            throw UsageError.unavailable(String(localized: "로그인은 되었지만 이 계정의 사용량이 제공되지 않습니다. 권한·플랜·서비스 접근 제한을 확인하세요."))
         }
     }
 }
@@ -89,7 +89,7 @@ struct OAuthPKCE: Sendable {
     init() throws {
         func random() throws -> String {
             var bytes = [UInt8](repeating: 0, count: 32)
-            guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw UsageError.configuration("인증 난수 생성 실패") }
+            guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw UsageError.configuration(String(localized: "인증 난수 생성 실패")) }
             return Data(bytes).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         }
         verifier = try random(); state = try random()
@@ -132,12 +132,12 @@ public enum DirectAuthentication {
         case .codex: credential = try await CodexDirectAuth(http: http).signIn(ui: ui)
         case .claude: credential = try await ClaudeDirectAuth(http: http).signIn(ui: ui)
         case .copilot: credential = try await CopilotDirectAuth(http: http).signIn(ui: ui)
-        case .antigravity: throw UsageError.configuration("Antigravity는 공식 CLI agy로만 연결합니다.")
+        case .antigravity: throw UsageError.configuration(String(localized: "Antigravity는 공식 CLI agy로만 연결합니다."))
         case .kiro: credential = try await KiroDirectAuth(http: http).signIn(ui: ui)
         case .cursor: credential = try await CursorDirectAuth(http: http).signIn(ui: ui)
         case .grok: credential = try await GrokDirectAuth(http: http).signIn(ui: ui)
         case .windsurf: credential = try await WindsurfDirectAuth(http: http).signIn(ui: ui)
-        case .perplexity: throw UsageError.configuration("앱의 웹 세션 로그인 창을 사용하세요.")
+        case .perplexity: throw UsageError.configuration(String(localized: "앱의 웹 세션 로그인 창을 사용하세요."))
         }
         try Task.checkCancellation()
         return try DirectCredential.decode(credential.encoded(), for: provider)

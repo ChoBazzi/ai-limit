@@ -108,7 +108,7 @@ public actor LocalUsageReader {
         self.scanFileLimit = scanFileLimit
     }
     public func scan(accountID: String, provider: ProviderID, root: URL, now: Date, calendar: Calendar = .current, source: LocalTokenSource = .native) -> LocalScanResult {
-        guard provider == .codex || provider == .claude else { accounts.removeValue(forKey: accountID); return LocalScanResult(summaries: [], message: "로컬 토큰 지원 없음") }
+        guard provider == .codex || provider == .claude else { accounts.removeValue(forKey: accountID); return LocalScanResult(summaries: [], message: String(localized: "로컬 토큰 지원 없음")) }
         let root = root.standardizedFileURL
         var account = accounts.removeValue(forKey: accountID).flatMap { $0.provider == provider && $0.root == root && $0.source == source ? $0 : nil } ?? AccountCache(provider: provider, root: root, source: source)
         var cache = account.files
@@ -227,7 +227,7 @@ public actor LocalUsageReader {
             let result: [TokenSummary]
             if partial, !account.previous.isEmpty { result = account.previous.map { var value = $0; value.isPartial = true; return value } }
             else { result = summaries; if !partial { account.previous = summaries } }
-            return LocalScanResult(summaries: result, message: denied ? "OMP 기록 읽기 실패 · 권한과 폴더를 확인하세요." : partial ? "OMP 일부 기록만 확인됨 · 이전 완전한 결과가 있으면 유지합니다." : result.isEmpty ? "OMP 기록 없음 · 사용량 0을 의미하지 않습니다." : nil, overviewFacts: overviewFacts)
+            return LocalScanResult(summaries: result, message: denied ? String(localized: "OMP 기록 읽기 실패 · 권한과 폴더를 확인하세요.") : partial ? String(localized: "OMP 일부 기록만 확인됨 · 이전 완전한 결과가 있으면 유지합니다.") : result.isEmpty ? String(localized: "OMP 기록 없음 · 사용량 0을 의미하지 않습니다.") : nil, overviewFacts: overviewFacts)
         }
         var selected: [String: Record] = [:]; var conflicts: Set<String> = []; var incomplete: Set<String> = []
         for record in records {
@@ -244,19 +244,19 @@ public actor LocalUsageReader {
         let valid = selected.filter { !conflicts.contains($0.key) }.map(\.value)
         var summaries: [TokenSummary] = []
         if provider == .codex {
-            if let latest = valid.max(by: { $0.at < $1.at }) { summaries = [TokenSummary(scope: "localSession", counters: latest.counters, observedAt: latest.at, isPartial: partial, note: "최근 로컬 세션 · 누적 카운터(상속 문맥 포함 가능). 이 Mac 기록이며 계정 총량이 아닙니다.")] }
+            if let latest = valid.max(by: { $0.at < $1.at }) { summaries = [TokenSummary(scope: "localSession", counters: latest.counters, observedAt: latest.at, isPartial: partial, note: String(localized: "최근 로컬 세션 · 누적 카운터(상속 문맥 포함 가능). 이 Mac 기록이며 계정 총량이 아닙니다."))] }
         } else {
             let today = calendar.startOfDay(for: now); let end = calendar.date(byAdding: .day, value: 1, to: today)!
-            for (start, title) in [(today, "오늘"), (calendar.date(byAdding: .day, value: -6, to: today)!, "최근 7일")] {
+            for (start, title) in [(today, String(localized: "오늘")), (calendar.date(byAdding: .day, value: -6, to: today)!, String(localized: "최근 7일"))] {
                 let rows = valid.filter { $0.at >= start && $0.at < end }; guard !rows.isEmpty else { continue }
                 func sum(_ key: KeyPath<TokenCounters, Int64?>) -> Int64? { var total: Int64 = 0; for row in rows { guard let value = row.counters[keyPath: key] else { return nil }; let (next, overflow) = total.addingReportingOverflow(value); guard !overflow else { partial = true; return nil }; total = next }; return total }
                 let counters = TokenCounters(input: sum(\.input), output: sum(\.output), cacheRead: sum(\.cacheRead), cacheWrite: sum(\.cacheWrite), total: sum(\.total))
-                summaries.append(TokenSummary(scope: "localHistory", counters: counters, observedAt: rows.map(\.at).max()!, periodStart: start, periodEnd: end, isPartial: partial, note: title + " · 이 Mac에 남아 있는 기록 · 일부 기록/출력 토큰이 누락될 수 있음"))
+                summaries.append(TokenSummary(scope: "localHistory", counters: counters, observedAt: rows.map(\.at).max()!, periodStart: start, periodEnd: end, isPartial: partial, note: String(localized: "\(title) · 이 Mac에 남아 있는 기록 · 일부 기록/출력 토큰이 누락될 수 있음")))
             }
         }
         if partial, !account.previous.isEmpty { summaries = account.previous.map { var value = $0; value.isPartial = true; return value } }
         else if !partial { account.previous = summaries }
-        return LocalScanResult(summaries: summaries, message: denied ? "기록 읽기 실패 · 권한과 폴더를 확인하세요." : partial ? "일부 기록만 확인됨 · 이전 완전한 결과가 있으면 유지합니다." : summaries.isEmpty ? "기록 없음 · 사용량 0을 의미하지 않습니다." : nil, overviewFacts: LocalOverviewFacts(provider: provider, source: source, observedAt: now, records: provider == .codex ? [] : records, isPartial: partial))
+        return LocalScanResult(summaries: summaries, message: denied ? String(localized: "기록 읽기 실패 · 권한과 폴더를 확인하세요.") : partial ? String(localized: "일부 기록만 확인됨 · 이전 완전한 결과가 있으면 유지합니다.") : summaries.isEmpty ? String(localized: "기록 없음 · 사용량 0을 의미하지 않습니다.") : nil, overviewFacts: LocalOverviewFacts(provider: provider, source: source, observedAt: now, records: provider == .codex ? [] : records, isPartial: partial))
     }
     public func forget(_ accountID: String) { accounts.removeValue(forKey: accountID) }
 

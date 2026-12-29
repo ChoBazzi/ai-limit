@@ -25,10 +25,10 @@ enum LocalUsageOverview {
     static func aggregate(_ scans: [LocalOverviewFacts], now: Date, calendar: Calendar = .current, awaitingScans: Bool = false) -> UsageOverview? {
         guard !scans.isEmpty else { return nil }
         var partial = awaitingScans || scans.contains { $0.isPartial }
-        var notes = ["이 Mac에서 읽기에 동의한 로컬 기록만 집계합니다. 계정 전체 사용량·구독 요금·실제 청구액이 아니며 삭제된 기록은 포함되지 않습니다.", "최신 표준·글로벌 API 단가로 환산한 추정 USD이며 과거 청구액이 아닙니다. 캐시 TTL 미기록 시 Claude는 5분, OpenAI는 30분 쓰기 단가를 가정합니다."]
+        var notes = [String(localized: "이 Mac에서 읽기에 동의한 로컬 기록만 집계합니다. 계정 전체 사용량·구독 요금·실제 청구액이 아니며 삭제된 기록은 포함되지 않습니다."), String(localized: "최신 표준·글로벌 API 단가로 환산한 추정 USD이며 과거 청구액이 아닙니다. 캐시 TTL 미기록 시 Claude는 5분, OpenAI는 30분 쓰기 단가를 가정합니다.")]
         if scans.contains(where: { $0.provider == .codex && $0.source == .native }) {
             partial = true
-            notes.append("Codex 기본 로그의 누적·상속 카운터는 이번 주·이번 달 합계에서 제외됩니다. 요청별 기록을 제공하는 OMP 폴더를 연결하세요. 최근 로컬 세션 표시는 유지됩니다.")
+            notes.append(String(localized: "Codex 기본 로그의 누적·상속 카운터는 이번 주·이번 달 합계에서 제외됩니다. 요청별 기록을 제공하는 OMP 폴더를 연결하세요. 최근 로컬 세션 표시는 유지됩니다."))
         }
         // First reject conflicting OMP revisions within their original session.
         // Use all consented scans together: account labels and folder paths are not identities.
@@ -83,8 +83,8 @@ enum LocalUsageOverview {
             !conflicts.contains(key) && (key.source != LocalTokenSource.omp.rawValue || row.record.origin == (row.provider == .codex ? "openai-codex" : "anthropic"))
         }.map(\.value)
         let generatedAt = scans.map(\.observedAt).min()!
-        if partial { notes.append("일부 기록의 읽기·식별·집계가 불완전합니다. 확인된 요청만 표시하며 미제공 값은 0으로 간주하지 않습니다.") }
-        if generatedAt < now { notes.append("폴더별 마지막 읽기 시각이 다를 수 있습니다. 갱신 시각은 포함된 읽기 중 가장 오래된 시각입니다.") }
+        if partial { notes.append(String(localized: "일부 기록의 읽기·식별·집계가 불완전합니다. 확인된 요청만 표시하며 미제공 값은 0으로 간주하지 않습니다.")) }
+        if generatedAt < now { notes.append(String(localized: "폴더별 마지막 읽기 시각이 다를 수 있습니다. 갱신 시각은 포함된 읽기 중 가장 오래된 시각입니다.")) }
         var periods: [PeriodUsageTotals] = []
         for period in UsagePeriod.allCases {
             guard let interval = period.interval(containing: now, calendar: calendar) else { continue }

@@ -15,7 +15,7 @@ struct ProviderQuery: EntityQuery {
         return identifiers.filter { seen.insert($0).inserted }.map { id in
             // Keep an unresolved selection explicit; dropping it would mean "all accounts".
             let state = snapshot?.providers.first { $0.id == id }
-            return ProviderEntity(id: id, title: state?.displayTitle ?? "연결되지 않은 계정")
+            return ProviderEntity(id: id, title: state?.displayTitle ?? String(localized: "연결되지 않은 계정"))
         }
     }
     func suggestedEntities() async throws -> [ProviderEntity] {

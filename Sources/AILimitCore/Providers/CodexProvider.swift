@@ -8,7 +8,7 @@ public struct CodexProvider: UsageProvider {
         var replies: [Int64: JSON] = [:]
         for line in data.split(separator: 10) { let json = try JSON(data: Data(line)); guard let id = try json["id"].integer() else { continue }; guard [0, 1, 2].contains(id), replies[id] == nil, json["error"].isNull, !json["result"].isNull else { throw UsageError.malformed }; replies[id] = json["result"] }
         guard replies.count == 3, let account = replies[1]?["account"], !account.isNull else { throw UsageError.authentication }
-        guard account["type"].string == "chatgpt" else { throw UsageError.unavailable("API 키 계정은 개인 구독 한도를 제공하지 않습니다.") }
+        guard account["type"].string == "chatgpt" else { throw UsageError.unavailable(String(localized: "API 키 계정은 개인 구독 한도를 제공하지 않습니다.")) }
         let result = replies[2]!; let root = result["rateLimits"]; var windows: [QuotaWindow] = []; var balances: [BalanceMetric] = []
         func append(_ rate: JSON, key: String) throws {
             let name = rate["limitName"].string ?? key
@@ -21,8 +21,8 @@ public struct CodexProvider: UsageProvider {
                 windows.append(QuotaWindow(id: key + "." + kind, title: name == "Codex" || name == "codex" ? title : name + " · " + title, usedPercent: try window["usedPercent"].number(), resetsAt: window["resetsAt"].date, resetPrecision: .exact))
             }
             let credits = rate["credits"]
-            if let balance = try credits["balance"].decimal() { balances.append(BalanceMetric(id: key + ".credits", title: name + " 크레딧 잔액", amount: balance, unit: .credits)) }
-            if credits["unlimited"].bool == true { windows.append(QuotaWindow(id: key + ".unlimited", title: name + " 크레딧", unit: .credits, unlimited: true)) }
+            if let balance = try credits["balance"].decimal() { balances.append(BalanceMetric(id: key + ".credits", title: String(localized: "\(name) 크레딧 잔액"), amount: balance, unit: .credits)) }
+            if credits["unlimited"].bool == true { windows.append(QuotaWindow(id: key + ".unlimited", title: String(localized: "\(name) 크레딧"), unit: .credits, unlimited: true)) }
         }
         let rootID = root["limitId"].string ?? "codex"
         if !root.isNull { try append(root, key: rootID) }

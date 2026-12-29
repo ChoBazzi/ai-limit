@@ -19,14 +19,14 @@ struct ProviderMark: View {
 private func resetReading(_ window: QuotaWindow, at now: Date) -> (primary: String, secondary: String?) {
     let label = UsageFormat.resetLabel(window, at: now)
     if window.resetPrecision == .dateOnly {
-        return (label + (window.hasResetElapsed(at: now) ? " · 시각 미제공" : ""), nil)
+        return (label + (window.hasResetElapsed(at: now) ? " · " + String(localized: "시각 미제공") : ""), nil)
     }
     guard window.resetsAt != nil else { return (label, nil) }
     if window.resetPrecision == .exact {
         let summary = UsageFormat.resetSummary(window, at: now)
         return (summary, label == summary ? nil : label)
     }
-    return (label + " · 시각 미제공", nil)
+    return (label + " · " + String(localized: "시각 미제공"), nil)
 }
 
 private struct AccountObservation: View {
@@ -48,17 +48,18 @@ private struct AccountObservation: View {
                 .fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: 0)
             Text(state.lastSuccess.map {
-                "관찰 " + $0.fetchedAt.formatted(
+                let date = $0.fetchedAt.formatted(
                     date: UsageFormat.observationIssue(state, at: now) == nil ? .omitted : .abbreviated,
                     time: .shortened)
-            } ?? "아직 관찰 없음")
+                return String(localized: "관찰 \(date)")
+            } ?? String(localized: "아직 관찰 없음"))
                 .monospacedDigit().foregroundStyle(.secondary)
                 .multilineTextAlignment(.trailing)
         }.font(.system(size: compact ? 9 : 11))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(status.label + ", " + (state.lastSuccess.map {
-                "관찰 " + $0.fetchedAt.formatted(date: .abbreviated, time: .shortened)
-            } ?? "아직 관찰 없음"))
+                String(localized: "관찰 \($0.fetchedAt.formatted(date: .abbreviated, time: .shortened))")
+            } ?? String(localized: "아직 관찰 없음")))
     }
 }
 
@@ -207,13 +208,13 @@ struct UsageCard: View {
     var compact = false
     private var sourceLabel: String {
         guard let source = state.lastSuccess?.source else {
-            return state.localTokens.isEmpty ? "구독 한도 미연결" : "로컬 기록"
+            return state.localTokens.isEmpty ? String(localized: "구독 한도 미연결") : String(localized: "로컬 기록")
         }
         switch source {
-        case .officialAPI: return "공식 API · OAuth"
-        case .publicCLI: return "CLI 보고"
-        case .unofficialWeb: return "비공식 연동"
-        case .localLog: return "로컬 기록"
+        case .officialAPI: return String(localized: "공식 API · OAuth")
+        case .publicCLI: return String(localized: "CLI 보고")
+        case .unofficialWeb: return String(localized: "비공식 연동")
+        case .localLog: return String(localized: "로컬 기록")
         }
     }
     var body: some View {
@@ -250,7 +251,7 @@ struct UsageCard: View {
                 ForEach(usage.balances) { balance in
                     VStack(alignment: .leading, spacing: 3) {
                         HStack { Text(balance.title); Spacer(); Text(UsageFormat.amount(balance.amount, unit: balance.unit)).monospacedDigit() }
-                        if let expiration = balance.expiresAt { Text("갱신/만료 " + expiration.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary) }
+                        if let expiration = balance.expiresAt { Text("갱신/만료 \(expiration.formatted(date: .abbreviated, time: .shortened))").foregroundStyle(.secondary) }
                     }.font(.caption).foregroundStyle(issue == nil ? Color.primary : Color.secondary)
                 }
                 if usage.windows.isEmpty && usage.balances.isEmpty { Text("사용량 미제공").font(.caption).foregroundStyle(.secondary) }
@@ -267,8 +268,18 @@ struct UsageCard: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(summary.note ?? summary.scope).font(.caption)
                                 let counters = summary.counters
-                                ForEach(Array([("입력", counters.input), ("출력", counters.output), ("캐시 읽기", counters.cacheRead), ("캐시 쓰기", counters.cacheWrite), ("추론", counters.reasoning), ("총 토큰", counters.total)].enumerated()), id: \.offset) { _, item in if let value = item.1 { HStack { Text(item.0); Spacer(); Text(value.formatted()).monospacedDigit() }.font(.caption2) } }
-                                Text("관찰 " + summary.observedAt.formatted() + (timeline.date.timeIntervalSince(summary.observedAt) >= 900 ? " · 오래된 기록" : "") + (summary.isPartial ? " · 일부 기록" : "")).font(.caption2).foregroundStyle(.secondary)
+                                let readings = [
+                                    (String(localized: "입력"), counters.input),
+                                    (String(localized: "출력"), counters.output),
+                                    (String(localized: "캐시 읽기"), counters.cacheRead),
+                                    (String(localized: "캐시 쓰기"), counters.cacheWrite),
+                                    (String(localized: "추론"), counters.reasoning),
+                                    (String(localized: "총 토큰"), counters.total)
+                                ]
+                                ForEach(Array(readings.enumerated()), id: \.offset) { _, item in if let value = item.1 { HStack { Text(item.0); Spacer(); Text(value.formatted()).monospacedDigit() }.font(.caption2) } }
+                                Text(String(localized: "관찰 \(summary.observedAt.formatted())")
+                                    + (timeline.date.timeIntervalSince(summary.observedAt) >= 900 ? " · " + String(localized: "오래된 기록") : "")
+                                    + (summary.isPartial ? " · " + String(localized: "일부 기록") : "")).font(.caption2).foregroundStyle(.secondary)
                             }
                         }
                         if let message = state.localMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
@@ -294,7 +305,7 @@ private struct ResetCreditsDetail: View {
                     ForEach(details.indices, id: \.self) { index in
                         VStack(alignment: .leading, spacing: 2) {
                             if let expiration = details[index].expiresAt {
-                                Text("리셋권 \(index + 1) · 사용기한 " + expiration.formatted(date: .abbreviated, time: .shortened))
+                                Text("리셋권 \(String(index + 1)) · 사용기한 \(expiration.formatted(date: .abbreviated, time: .shortened))")
                                 if expiration <= now { Text("사용기한 지남 · 갱신 필요").foregroundStyle(.secondary) }
                             } else {
                                 Text("리셋권 \(index + 1) · 사용기한 없음")
@@ -364,16 +375,16 @@ struct UsageOverviewView: View {
         let costPartial = (totals?.unpricedRecords ?? 0) > 0
         let tokenText: String
         if let tokens = totals?.tokens {
-            tokenText = tokens.formatted(.number.notation(.compactName).precision(.fractionLength(0...2))) + " 토큰"
+            tokenText = String(localized: "\(tokens.formatted(.number.notation(.compactName).precision(.fractionLength(0...2)))) 토큰")
         } else {
-            tokenText = !hasLocalSource ? "연결 필요" : totals == nil ? "집계 대기" : totals?.recordCount == 0 ? "기록 없음" : "토큰 미제공"
+            tokenText = !hasLocalSource ? String(localized: "연결 필요") : totals == nil ? String(localized: "집계 대기") : totals?.recordCount == 0 ? String(localized: "기록 없음") : String(localized: "토큰 미제공")
         }
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(period.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
                 if partial || costPartial {
-                    Text(partial ? "일부 기록" : "금액 일부")
+                    Text(partial ? String(localized: "일부 기록") : String(localized: "금액 일부"))
                         .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                 }
             }
@@ -387,12 +398,14 @@ struct UsageOverviewView: View {
         }.padding(.horizontal, compact ? 8 : 12).padding(.vertical, compact ? 5 : 9).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(period.title + ", " + (totals?.tokens.map { $0.formatted() + " 토큰" } ?? tokenText)
-                + ", API 환산액 " + costText(totals?.estimatedUSD) + (partial ? ", 일부 기록" : "") + (costPartial ? ", 일부 요청 금액 미산정" : ""))
+            .accessibilityLabel(period.title + ", " + (totals?.tokens.map { String(localized: "\($0.formatted()) 토큰") } ?? tokenText)
+                + ", " + String(localized: "API 환산액 \(costText(totals?.estimatedUSD))")
+                + (partial ? ", " + String(localized: "일부 기록") : "")
+                + (costPartial ? ", " + String(localized: "일부 요청 금액 미산정") : ""))
     }
 
     private func costText(_ amount: Decimal?) -> String {
-        guard let amount else { return "금액 미산정" }
+        guard let amount else { return String(localized: "금액 미산정") }
         if amount > 0 && amount < Decimal(string: "0.01")! { return "≈ <$0.01" }
         return "≈ " + amount.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")).precision(.fractionLength(2)))
     }
@@ -403,8 +416,8 @@ struct UsageOverviewView: View {
                 Text("토큰·API 환산액 집계 기준").font(.headline)
                 Text("이번 주는 월요일부터, 이번 달은 1일부터 현재까지입니다. Mac의 시간대를 사용합니다. 읽기 동의한 로컬 기록만 중복 제거하여 합산하며, 원격 계정 전체 사용량이나 구독 결제액이 아닙니다.")
                 if let overview {
-                    Text("단가 기준일: " + overview.pricingAsOf)
-                    Text("집계 확인: " + overview.generatedAt.formatted(date: .abbreviated, time: .shortened))
+                    Text("단가 기준일: \(overview.pricingAsOf)")
+                    Text("집계 확인: \(overview.generatedAt.formatted(date: .abbreviated, time: .shortened))")
                     ForEach(UsagePeriod.allCases) { period in
                         if let totals = overview.totals(for: period, at: now) {
                             Text("\(period.title): \(totals.recordCount)건 · 토큰 미제공 \(totals.missingTokenRecords)건 · 금액 미산정 \(totals.unpricedRecords)건")

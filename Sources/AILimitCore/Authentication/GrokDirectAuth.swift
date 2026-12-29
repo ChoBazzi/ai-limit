@@ -14,7 +14,7 @@ public struct GrokDirectAuth: Sendable {
     public func signIn(ui: DirectSignInUI) async throws -> DirectCredential {
         let request = DirectWebAuthSupport.formRequest("https://auth.x.ai/oauth2/device/code", parameters: ["client_id": Self.clientID, "scope": Self.scope, "referrer": "grok-build"])
         let response = try await http.send(request)
-        if response.status == 404 { throw UsageError.unavailable("현재 Grok 인증 서버에서 기기 코드 로그인을 제공하지 않습니다.") }
+        if response.status == 404 { throw UsageError.unavailable(String(localized: "현재 Grok 인증 서버에서 기기 코드 로그인을 제공하지 않습니다.")) }
         let json = try JSON(data: response.checked(now: now()))
         let deviceCode = try DirectWebAuthSupport.token(json, "device_code")
         let userCode = try DirectWebAuthSupport.token(json, "user_code")

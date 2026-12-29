@@ -113,7 +113,7 @@ struct MenuPanel: View {
                 .padding(.horizontal, 10).padding(.vertical, 8)
             Divider()
             HStack {
-                Text(model.isOnline ? "읽기 전용 · \(String(model.refreshMinutes))분 주기" : "오프라인").font(.caption).foregroundStyle(.secondary)
+                Text(model.isOnline ? String(localized: "읽기 전용 · \(String(model.refreshMinutes))분 주기") : String(localized: "오프라인")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("위젯 안내") { model.showingLocalSetup = false; model.showingAppSettings = false; model.showingWidgetHelp = true; openSettings() }.buttonStyle(.plain)
                 Button("종료") { NSApp.terminate(nil) }.buttonStyle(.plain)

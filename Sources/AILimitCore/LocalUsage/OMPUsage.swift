@@ -65,7 +65,7 @@ extension LocalUsageReader {
         let origin = provider == .codex ? "openai-codex" : "anthropic"
         let valid = selected.values.filter { !conflicts.contains($0.key) && $0.origin == origin }
         guard !valid.isEmpty else { return [] }
-        let note = "이 Mac OMP에 남아 있는 해당 공급자 기록 · 현재 로그인 계정의 총량이 아닙니다. 계정 귀속을 확인할 수 없으며 삭제·분기·누락된 기록으로 실제 사용량과 다를 수 있습니다."
+        let note = String(localized: "이 Mac OMP에 남아 있는 해당 공급자 기록 · 현재 로그인 계정의 총량이 아닙니다. 계정 귀속을 확인할 수 없으며 삭제·분기·누락된 기록으로 실제 사용량과 다를 수 있습니다.")
         func counters(_ rows: [Record]) -> TokenCounters {
             func sum(_ key: KeyPath<TokenCounters, Int64?>) -> Int64? {
                 var sum: Int64 = 0
@@ -84,7 +84,7 @@ extension LocalUsageReader {
         // provider turn or filesystem modification time. Tie-break by stable identity.
         if let latest = valid.max(by: { $0.at == $1.at ? $0.key < $1.key : $0.at < $1.at }) {
             let rows = valid.filter { $0.session == latest.session }
-            summaries.append(TokenSummary(scope: "ompSession", counters: counters(rows), observedAt: latest.at, note: "최근 OMP 세션 · 요청별 사용량 누적(상속 기록 포함 가능). " + note))
+            summaries.append(TokenSummary(scope: "ompSession", counters: counters(rows), observedAt: latest.at, note: String(localized: "최근 OMP 세션 · 요청별 사용량 누적(상속 기록 포함 가능). \(note)")))
         }
         // Forks preserve non-header entry IDs and timestamps under a new session
         // header. Count inherited requests once across history, while retaining the
@@ -107,7 +107,7 @@ extension LocalUsageReader {
         let historyRows = history.filter { !historyConflicts.contains($0.key) && $0.value.origin == origin }.map(\.value)
         let today = calendar.startOfDay(for: now)
         guard let end = calendar.date(byAdding: .day, value: 1, to: today), let week = calendar.date(byAdding: .day, value: -6, to: today) else { return summaries.map { var value = $0; value.isPartial = true; return value } }
-        for (start, title) in [(today, "오늘"), (week, "최근 7일")] {
+        for (start, title) in [(today, String(localized: "오늘")), (week, String(localized: "최근 7일"))] {
             let rows = historyRows.filter { $0.at >= start && $0.at < end }
             guard let observed = rows.map(\.at).max() else { continue }
             summaries.append(TokenSummary(scope: "ompHistory", counters: counters(rows), observedAt: observed, periodStart: start, periodEnd: end, note: title + " · " + note))

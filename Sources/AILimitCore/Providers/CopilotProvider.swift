@@ -23,7 +23,7 @@ public struct CopilotProvider: UsageProvider {
             if let used, used < 0 { throw UsageError.malformed }
             windows.append(QuotaWindow(id: key, title: title, usedPercent: used, unlimited: unlimited, resetsAt: resetDate == nil ? json["quota_reset_date"].date : nil, resetPrecision: resetPrecision, resetDate: resetDate))
         }
-        if let credits = try quotas["premium_interactions"]["credits_used"].decimal() ?? quotas["chat"]["credits_used"].decimal() { balances.append(BalanceMetric(id: "credits_used", title: "사용 크레딧", amount: credits, unit: .credits)) }
+        if let credits = try quotas["premium_interactions"]["credits_used"].decimal() ?? quotas["chat"]["credits_used"].decimal() { balances.append(BalanceMetric(id: "credits_used", title: String(localized: "사용 크레딧"), amount: credits, unit: .credits)) }
         return snapshot(id, context, plan: json["copilot_plan"].string, windows: windows, balances: balances)
     }
 }

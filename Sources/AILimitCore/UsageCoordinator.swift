@@ -150,7 +150,7 @@ public actor UsageCoordinator {
         // Nothing will ever be collected for these, but they are still the user's accounts.
         for (id, connection) in self.connections where !connection.enabled && connection.localConsentedAt == nil {
             let retired = connection.directAuthentication == true && !connection.provider.supportsDirectLogin
-            states[id] = ProviderState(provider: connection.provider, message: retired ? "Google 약관에 맞춰 Antigravity 직접 로그인을 제거했습니다. 공식 CLI agy로 다시 연결하고, Google 계정의 ‘연결된 앱’에서 이전 권한을 해제하세요." : nil, connectionID: id, accountName: connection.accountName)
+            states[id] = ProviderState(provider: connection.provider, message: retired ? String(localized: "Google 약관에 맞춰 Antigravity 직접 로그인을 제거했습니다. 공식 CLI agy로 다시 연결하고, Google 계정의 ‘연결된 앱’에서 이전 권한을 해제하세요.") : nil, connectionID: id, accountName: connection.accountName)
         }
     }
     private var orderedIDs: [String] { ProviderID.allCases.flatMap { provider in order.filter { connections[$0]?.provider == provider } } }
@@ -258,7 +258,7 @@ public actor UsageCoordinator {
     }
     private static func markIncomplete(_ state: inout ProviderState) {
         state.status = .unavailable
-        state.message = "조회 미완료 · 새로고침 필요"
+        state.message = String(localized: "조회 미완료 · 새로고침 필요")
     }
     public func rename(_ accountID: String, accountName: String) async {
         guard !stopped, !resetting, !accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, connections[accountID] != nil else { return }
@@ -448,12 +448,12 @@ public actor UsageCoordinator {
             catch { result = .failure(error) }
             await slots.release()
             let value = try result.get()
-            state.lastSuccess = value; state.status = .ready; state.message = value.windows.isEmpty && value.balances.isEmpty ? "사용량 미제공" : nil; state.retryAfter = nil
-            if secrets.hasUnsaved(id) { state.message = "새 로그인 정보를 Keychain에 저장하지 못했습니다. 앱을 종료하면 다시 로그인해야 할 수 있으니 Keychain 접근을 허용하세요." }
+            state.lastSuccess = value; state.status = .ready; state.message = value.windows.isEmpty && value.balances.isEmpty ? String(localized: "사용량 미제공") : nil; state.retryAfter = nil
+            if secrets.hasUnsaved(id) { state.message = String(localized: "새 로그인 정보를 Keychain에 저장하지 못했습니다. 앱을 종료하면 다시 로그인해야 할 수 있으니 Keychain 접근을 허용하세요.") }
             if isCurrent(id, generation) { backoffs.removeValue(forKey: id) }
         } catch {
             if isCurrent(id, generation) { diagnostics?.record("\(connection.provider.rawValue) #\(id.prefix(8)) → \(DiagnosticLog.category(error))") }
-            state.message = (error as? UsageError)?.localizedDescription ?? "조회 실패"
+            state.message = (error as? UsageError)?.localizedDescription ?? String(localized: "조회 실패")
             var backsOff = true
             switch error {
             case UsageError.authentication: state.status = .needsAuthentication

@@ -93,7 +93,7 @@ final class AppModel: ObservableObject {
         historyStore = UsageHistoryStore(directory: directory)
         usageHistory = historyStore.load()
         hasSharingLocation = SnapshotReader.groupURL() != nil
-        do { settings = try settingsStore.load() } catch { settingsCorrupt = true; message = "설정 파일이 손상되었습니다. 자동으로 덮어쓰지 않습니다. 재설정을 선택하세요." }
+        do { settings = try settingsStore.load() } catch { settingsCorrupt = true; message = String(localized: "설정 파일이 손상되었습니다. 자동으로 덮어쓰지 않습니다. 재설정을 선택하세요.") }
         let retiredLogins = settings.disableUnsupportedLogins()
         if !retiredLogins.isEmpty { Task { await removeRetiredLogins(retiredLogins) } }
         selectDefaultAccount()
@@ -148,8 +148,8 @@ final class AppModel: ObservableObject {
     static func refreshMinutes(chosen: Int, lowPower: Bool) -> Int { lowPower ? max(chosen, 10) : chosen }
     var refreshMinutes: Int { Self.refreshMinutes(chosen: settings.refreshMinutes, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) }
     var refreshStatusText: String {
-        if !isOnline { return "오프라인 · 연결되면 다시 조회" }
-        return "앱 실행 중 · \(String(refreshMinutes))분 주기 갱신" + (refreshMinutes > settings.refreshMinutes ? " · " + "저전력" : "")
+        if !isOnline { return String(localized: "오프라인 · 연결되면 다시 조회") }
+        return String(localized: "앱 실행 중 · \(String(refreshMinutes))분 주기 갱신") + (refreshMinutes > settings.refreshMinutes ? " · " + String(localized: "저전력") : "")
     }
     private func receive(_ snapshot: SharedSnapshot, _ result: SnapshotPublicationResult) {
         self.snapshot = snapshot
@@ -168,22 +168,22 @@ final class AppModel: ObservableObject {
     var sharingMessage: String? {
         switch publicationResult {
         case .shared: nil
-        case .appOnly: "앱 내부에만 저장됨 · 위젯 공유 확인 필요"
-        case .failed: "스냅샷 저장 실패 · 디스크와 권한을 확인하세요."
-        case nil: hasSharingLocation ? nil : "위젯 공유 설정 필요"
+        case .appOnly: String(localized: "앱 내부에만 저장됨 · 위젯 공유 확인 필요")
+        case .failed: String(localized: "스냅샷 저장 실패 · 디스크와 권한을 확인하세요.")
+        case nil: hasSharingLocation ? nil : String(localized: "위젯 공유 설정 필요")
         }
     }
     var widgetSharingStatusText: String {
         switch publicationResult {
-        case .shared: "마지막 스냅샷 공유 저장 성공"
-        case .appOnly: "앱 내부에만 저장됨 · 위젯 공유 확인 필요"
-        case .failed: "스냅샷 저장 실패 · 디스크와 권한을 확인하세요."
-        case nil: hasSharingLocation ? "공유 경로 접근 가능 · 저장 결과 미확인" : "위젯 공유 설정 필요 · 저장 결과 미확인"
+        case .shared: String(localized: "마지막 스냅샷 공유 저장 성공")
+        case .appOnly: String(localized: "앱 내부에만 저장됨 · 위젯 공유 확인 필요")
+        case .failed: String(localized: "스냅샷 저장 실패 · 디스크와 권한을 확인하세요.")
+        case nil: hasSharingLocation ? String(localized: "공유 경로 접근 가능 · 저장 결과 미확인") : String(localized: "위젯 공유 설정 필요 · 저장 결과 미확인")
         }
     }
     func menuTitle(at now: Date) -> String {
         guard let pin = settings.pinnedConnectionID, let connection = settings.connections.first(where: { $0.id == pin }) else { return "AI" }
-        guard let state = snapshot.providers.first(where: { $0.connectionID == pin }) else { return connection.provider.title + " · " + connection.accountName + " · " + "한도 미제공" }
+        guard let state = snapshot.providers.first(where: { $0.connectionID == pin }) else { return connection.provider.title + " · " + connection.accountName + " · " + String(localized: "한도 미제공") }
         return UsageFormat.menuTitle(state, at: now)
     }
     var accounts: [Connection] { settings.connections.filter { $0.provider == selected } }
@@ -195,7 +195,7 @@ final class AppModel: ObservableObject {
         return settings.connections.first { $0.provider == provider } ?? Connection(provider: provider)
     }
     private static func defaultAccountName(_ number: Int) -> String {
-        "계정 \(String(number))"
+        String(localized: "계정 \(String(number))")
     }
     private func makeDraft() -> Connection {
         let existing = accounts
@@ -231,7 +231,7 @@ final class AppModel: ObservableObject {
         guard canChangeAccount, !settingsCorrupt, provider == .codex || provider == .claude else { return false }
         if let accountID {
             guard settings.connections.contains(where: { $0.id == accountID && $0.provider == provider }) else {
-                message = "선택한 계정이 없어졌습니다. 다시 선택하세요."
+                message = String(localized: "선택한 계정이 없어졌습니다. 다시 선택하세요.")
                 return false
             }
             revealEditor(accountID: accountID, section: .local(source))
@@ -265,7 +265,7 @@ final class AppModel: ObservableObject {
     private func validatedAccountName() throws -> String {
         let name = accountName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 64, !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
-            throw UsageError.configuration("계정 이름은 줄바꿈 없이 1~64자로 입력하세요.")
+            throw UsageError.configuration(String(localized: "계정 이름은 줄바꿈 없이 1~64자로 입력하세요."))
         }
         return name
     }
@@ -280,10 +280,10 @@ final class AppModel: ObservableObject {
             var updated = settings; updated.connections[index].accountName = name
             try settingsStore.save(updated); settings = updated; accountName = name
             await coordinator.rename(id, accountName: name)
-            message = "계정 이름을 저장했습니다. 사용량과 로그인은 유지됩니다."
-        } catch { message = (error as? UsageError)?.localizedDescription ?? "계정 이름 저장 실패" }
+            message = String(localized: "계정 이름을 저장했습니다. 사용량과 로그인은 유지됩니다.")
+        } catch { message = (error as? UsageError)?.localizedDescription ?? String(localized: "계정 이름 저장 실패") }
     }
-    func persistPreferences() { applyAppearance(); guard !settingsCorrupt else { return }; do { try settingsStore.save(settings) } catch { message = "설정을 저장하지 못했습니다." } }
+    func persistPreferences() { applyAppearance(); guard !settingsCorrupt else { return }; do { try settingsStore.save(settings) } catch { message = String(localized: "설정을 저장하지 못했습니다.") } }
     func attachApplication(_ application: NSApplication) {
         self.application = application
         applyAppearance()
@@ -302,7 +302,7 @@ final class AppModel: ObservableObject {
         catch {
             // Registration also fails while the user still has to approve the item.
             if !(enabled && loginItem.status == .needsApproval) {
-                appSettingsMessage = enabled ? "자동 실행을 켜지 못했습니다. 서명된 앱인지 확인하고 다시 시도하세요." : "자동 실행을 끄지 못했습니다. 시스템 설정의 로그인 항목에서 끄세요."
+                appSettingsMessage = enabled ? String(localized: "자동 실행을 켜지 못했습니다. 서명된 앱인지 확인하고 다시 시도하세요.") : String(localized: "자동 실행을 끄지 못했습니다. 시스템 설정의 로그인 항목에서 끄세요.")
             }
         }
         loginItemStatus = loginItem.status
@@ -332,7 +332,7 @@ final class AppModel: ObservableObject {
         panel.nameFieldStringValue = "AI-Limit-diagnostics.txt"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { try Data(diagnosticReport.utf8).write(to: url, options: .atomic) }
-        catch { appSettingsMessage = "진단 기록을 저장하지 못했습니다." }
+        catch { appSettingsMessage = String(localized: "진단 기록을 저장하지 못했습니다.") }
     }
     func openLoginItemSettings() { loginItem.openSystemSettings() }
     func openAlertSettings() { notifier.openSystemSettings() }
@@ -350,7 +350,7 @@ final class AppModel: ObservableObject {
             if let warnings { updated.alertWarnings = warnings }
             if let recoveries { updated.alertRecoveries = recoveries }
             do { try settingsStore.save(updated) }
-            catch { appSettingsMessage = "알림 설정을 저장하지 못했습니다."; return }
+            catch { appSettingsMessage = String(localized: "알림 설정을 저장하지 못했습니다."); return }
             // Changes made while alerts were off are not news, even if an old record remains.
             if !settings.alertWarnings, !settings.alertRecoveries { alertMemory = QuotaAlertMemory() }
             settings = updated
@@ -381,8 +381,8 @@ final class AppModel: ObservableObject {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = directory; panel.canChooseFiles = !directory; panel.allowsMultipleSelection = false
         panel.directoryURL = initialDirectory
-        panel.prompt = codexHome ? "이 CODEX_HOME 선택" : directory ? "이 폴더 읽기에 동의" : "이 CLI 선택"
-        panel.message = directory ? "선택한 폴더만 읽습니다. 원본 기록은 수정하지 않습니다." : "선택한 기존 CLI를 읽기 전용 사용량 조회에만 사용합니다. AI Limit 자체 OAuth가 아니며 앱이 CLI 로그인을 시작하지 않습니다."
+        panel.prompt = codexHome ? String(localized: "이 CODEX_HOME 선택") : directory ? String(localized: "이 폴더 읽기에 동의") : String(localized: "이 CLI 선택")
+        panel.message = directory ? String(localized: "선택한 폴더만 읽습니다. 원본 기록은 수정하지 않습니다.") : String(localized: "선택한 기존 CLI를 읽기 전용 사용량 조회에만 사용합니다. AI Limit 자체 OAuth가 아니며 앱이 CLI 로그인을 시작하지 않습니다.")
         return panel.runModal() == .OK ? panel.url : nil
     }
     func startDirectLogin(_ id: ProviderID) {
@@ -392,7 +392,7 @@ final class AppModel: ObservableObject {
         catch { message = (error as? UsageError)?.localizedDescription; return }
         let generation = UUID()
         oauthGeneration = generation; oauthWindow = NSApp.keyWindow
-        busy = true; oauthProgress = "\(id.title) 로그인 준비 중…"; message = nil
+        busy = true; oauthProgress = String(localized: "\(id.title) 로그인 준비 중…"); message = nil
         oauthTask = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -412,7 +412,7 @@ final class AppModel: ObservableObject {
                         guard let self else { throw CancellationError() }
                         try self.checkOAuth(generation)
                         self.oauthUserCode = code; self.oauthVerificationURL = url
-                        self.oauthProgress = "브라우저에서 이 창의 코드를 확인하고 로그인 승인을 완료하세요."
+                        self.oauthProgress = String(localized: "브라우저에서 이 창의 코드를 확인하고 로그인 승인을 완료하세요.")
                     }
                     try await opener(url)
                 }, authorize: { url, redirect, state in
@@ -423,7 +423,7 @@ final class AppModel: ObservableObject {
                 else { credential = try await DirectAuthentication.signIn(id, http: http, ui: ui) }
                 try checkOAuth(generation)
                 oauthUserCode = nil; oauthVerificationURL = nil
-                oauthProgress = "인증 완료 · 실제 계정 사용량 확인 중…"
+                oauthProgress = String(localized: "인증 완료 · 실제 계정 사용량 확인 중…")
                 try await validateAccountBinding(credential, replacing: candidate)
                 try checkOAuth(generation)
                 candidate.enabled = true; candidate.consentedAt = Date(); candidate.directAuthentication = true
@@ -440,18 +440,18 @@ final class AppModel: ObservableObject {
                 }
                 try checkOAuth(generation)
                 oauthCommitting = true
-                oauthProgress = "검증된 연결 저장 중…"
+                oauthProgress = String(localized: "검증된 연결 저장 중…")
                 try await commit(candidate, secret: encoded, initial: initial)
-                message = "연결 완료 · 외부 앱 없이 로그인하고 실제 사용량을 확인했습니다."
+                message = String(localized: "연결 완료 · 외부 앱 없이 로그인하고 실제 사용량을 확인했습니다.")
             } catch {
                 if !(error is CancellationError) { diagnostics.record("login \(id.rawValue) → \(DiagnosticLog.category(error))") }
                 guard oauthGeneration == generation else { return }
                 if error is CancellationError {
-                    message = "로그인을 취소했습니다. 기존 연결은 유지됩니다."
+                    message = String(localized: "로그인을 취소했습니다. 기존 연결은 유지됩니다.")
                 } else if case UsageError.cancelled = error {
-                    message = "로그인을 취소했습니다. 기존 연결은 유지됩니다."
+                    message = String(localized: "로그인을 취소했습니다. 기존 연결은 유지됩니다.")
                 } else {
-                    message = (error as? UsageError)?.localizedDescription ?? "로그인 연결 실패. 기존 연결은 유지됩니다."
+                    message = (error as? UsageError)?.localizedDescription ?? String(localized: "로그인 연결 실패. 기존 연결은 유지됩니다.")
                 }
             }
         }
@@ -475,10 +475,10 @@ final class AppModel: ObservableObject {
             guard let existing = try? DirectCredential.decode(encoded, for: account.provider) else { continue }
             if replacing {
                 if credential.belongsToDifferentAccount(than: existing) {
-                    throw UsageError.configuration("선택한 계정과 다른 로그인입니다. 다른 계정은 ‘계정 추가’로 연결하세요. 기존 연결은 유지됩니다.")
+                    throw UsageError.configuration(String(localized: "선택한 계정과 다른 로그인입니다. 다른 계정은 ‘계정 추가’로 연결하세요. 기존 연결은 유지됩니다."))
                 }
             } else if credential.isSameCodexAccount(as: existing) {
-                throw UsageError.configuration("이미 ‘\(account.accountName)’에 연결된 계정입니다. 해당 계정을 선택해 재로그인하거나 브라우저에서 다른 계정으로 로그인하세요.")
+                throw UsageError.configuration(String(localized: "이미 ‘\(account.accountName)’에 연결된 계정입니다. 해당 계정을 선택해 재로그인하거나 브라우저에서 다른 계정으로 로그인하세요."))
             }
         }
     }
@@ -531,8 +531,8 @@ final class AppModel: ObservableObject {
         case .perplexity: hosts = ["www.perplexity.ai"]
         }
         guard url.scheme == "https", hosts.contains(url.host ?? ""), url.user == nil, url.password == nil,
-              url.port == nil || url.port == 443 else { throw UsageError.configuration("허용되지 않은 로그인 주소") }
-        guard NSWorkspace.shared.open(url) else { throw UsageError.configuration("기본 브라우저를 열 수 없습니다.") }
+              url.port == nil || url.port == 443 else { throw UsageError.configuration(String(localized: "허용되지 않은 로그인 주소")) }
+        guard NSWorkspace.shared.open(url) else { throw UsageError.configuration(String(localized: "기본 브라우저를 열 수 없습니다.")) }
     }
     private func checkOAuth(_ generation: UUID) throws {
         try Task.checkCancellation()
@@ -541,8 +541,8 @@ final class AppModel: ObservableObject {
     func cancelOAuth() {
         guard let oauthTask, !oauthCommitting else { return }
         oauthGeneration = UUID(); oauthTask.cancel(); webLogin.cancel(); oauthUserCode = nil; oauthVerificationURL = nil
-        oauthProgress = "인증 취소 중…"
-        message = "로그인을 취소했습니다. 기존 연결은 유지됩니다. 이미 승인한 권한은 서비스 설정에서 별도로 철회할 수 있습니다."
+        oauthProgress = String(localized: "인증 취소 중…")
+        message = String(localized: "로그인을 취소했습니다. 기존 연결은 유지됩니다. 이미 승인한 권한은 서비스 설정에서 별도로 철회할 수 있습니다.")
     }
     var canCancelOAuth: Bool { oauthTask != nil && !oauthCommitting }
     func prepareForTermination() async {
@@ -576,17 +576,17 @@ final class AppModel: ObservableObject {
             candidate.directAuthentication = nil
             if id == .claude {
                 let choices = try await ClaudeProvider().organizations(context: FetchContext(connection: candidate, secrets: SuppliedSecret(credential), http: http))
-                guard !choices.isEmpty else { throw UsageError.configuration("연결 가능한 Claude 조직이 없습니다.") }
+                guard !choices.isEmpty else { throw UsageError.configuration(String(localized: "연결 가능한 Claude 조직이 없습니다.")) }
                 organizations = choices
                 if choices.count == 1 { candidate.claudeOrganization = choices[0].id }
-                else if !choices.contains(where: { $0.id == organization }) { message = "아래에서 Claude 조직을 선택하고 다시 연결하세요."; return false }
+                else if !choices.contains(where: { $0.id == organization }) { message = String(localized: "아래에서 Claude 조직을 선택하고 다시 연결하세요."); return false }
             }
             let initial = try await Providers.make(id).fetch(context: FetchContext(connection: candidate, secrets: SuppliedSecret(credential), http: http))
             try await commit(candidate, secret: id.isCLI ? nil : Credentials.sealed(credential, for: id), initial: initial)
-            message = "연결 완료 · 실측 사용량을 저장했습니다."
+            message = String(localized: "연결 완료 · 실측 사용량을 저장했습니다.")
             return true
         } catch {
-            message = (error as? UsageError)?.localizedDescription ?? "연결 또는 저장 실패. 기존 연결은 유지됩니다."
+            message = (error as? UsageError)?.localizedDescription ?? String(localized: "연결 또는 저장 실패. 기존 연결은 유지됩니다.")
             return false
         }
     }
@@ -609,14 +609,14 @@ final class AppModel: ObservableObject {
             do {
                 try await coordinator.disconnect(accountID)
                 snapshotCleanupPending = false
-                message = "이 계정의 연결과 전용 Keychain을 삭제했습니다. 다른 계정은 유지됩니다. 승인 권한은 서비스 설정에서 별도로 철회하세요. 기존 CLI 로그인과 원본 로그는 유지됩니다."
+                message = String(localized: "이 계정의 연결과 전용 Keychain을 삭제했습니다. 다른 계정은 유지됩니다. 승인 권한은 서비스 설정에서 별도로 철회하세요. 기존 CLI 로그인과 원본 로그는 유지됩니다.")
             } catch {
                 snapshotCleanupPending = true
-                message = "계정과 전용 Keychain은 삭제했지만 저장된 사용량 표시를 모두 지우지 못했습니다. 표시 정리를 다시 시도하세요."
+                message = String(localized: "계정과 전용 Keychain은 삭제했지만 저장된 사용량 표시를 모두 지우지 못했습니다. 표시 정리를 다시 시도하세요.")
             }
         } catch {
             await coordinator.resume(accountID)
-            message = "계정을 삭제하지 못했습니다. 로그인과 연결은 그대로 유지됩니다. 디스크 공간과 Keychain 권한을 확인하고 다시 시도하세요."
+            message = String(localized: "계정을 삭제하지 못했습니다. 로그인과 연결은 그대로 유지됩니다. 디스크 공간과 Keychain 권한을 확인하고 다시 시도하세요.")
         }
     }
     func disconnectLocal(_ accountID: String) async {
@@ -630,19 +630,19 @@ final class AppModel: ObservableObject {
         updated.connections[index].localSource = nil
         do { try settingsStore.save(updated) }
         catch {
-            message = "읽기 동의 철회 저장 실패 · 기존 로컬 연결을 유지합니다."
+            message = String(localized: "읽기 동의 철회 저장 실패 · 기존 로컬 연결을 유지합니다.")
             return
         }
         settings = updated
-        message = "로컬 읽기 중단 및 표시 정리 중…"
+        message = String(localized: "로컬 읽기 중단 및 표시 정리 중…")
         let task = Task {
             do {
                 try await coordinator.revokeLocalConsent(accountID)
                 snapshotCleanupPending = false
-                message = "이 계정의 로컬 읽기 동의와 표시를 해제했습니다. 원격 연결과 원본 파일은 유지됩니다."
+                message = String(localized: "이 계정의 로컬 읽기 동의와 표시를 해제했습니다. 원격 연결과 원본 파일은 유지됩니다.")
             } catch {
                 snapshotCleanupPending = true
-                message = "로컬 읽기는 해제했지만 위젯 캐시 정리에 실패했습니다. 표시 정리를 다시 시도하세요."
+                message = String(localized: "로컬 읽기는 해제했지만 위젯 캐시 정리에 실패했습니다. 표시 정리를 다시 시도하세요.")
             }
             snapshot = await coordinator.current()
         }
@@ -657,8 +657,8 @@ final class AppModel: ObservableObject {
         do {
             try await coordinator.cleanSnapshotCopies()
             snapshotCleanupPending = false
-            message = "이전 표시를 정리했습니다. 현재 계정과 로컬 기록 연결은 바뀌지 않았습니다."
-        } catch { message = "표시 정리에 다시 실패했습니다. 디스크 공간과 폴더 권한을 확인하세요." }
+            message = String(localized: "이전 표시를 정리했습니다. 현재 계정과 로컬 기록 연결은 바뀌지 않았습니다.")
+        } catch { message = String(localized: "표시 정리에 다시 실패했습니다. 디스크 공간과 폴더 권한을 확인하세요.") }
     }
     func connectLocal(_ id: ProviderID, source: LocalTokenSource = .native) async {
         guard !terminating, !settingsCorrupt, !busy else { return }
@@ -677,43 +677,43 @@ final class AppModel: ObservableObject {
             let initial = snapshot.providers.first { $0.connectionID == candidate.id }?.lastSuccess
             await coordinator.replace(candidate, initial: initial)
             await coordinator.startRefresh(only: candidate.id, trigger: .manual)
-        } catch { message = (error as? UsageError)?.localizedDescription ?? "로컬 연결 저장 실패" }
+        } catch { message = (error as? UsageError)?.localizedDescription ?? String(localized: "로컬 연결 저장 실패") }
     }
     func resetSettings() async {
         guard canResetSettings else { return }
         busy = true
         defer { busy = false }
-        var stage = "저장된 사용량·위젯 캐시 정리"
+        var stage = String(localized: "저장된 사용량·위젯 캐시 정리")
         do {
             try await coordinator.reset()
             alertMemory = nil; try alertStore.clear()
             usageHistory = UsageHistory(); try historyStore.clear()
             snapshot = await coordinator.current()
-            guard !terminating else { message = "종료로 초기화가 중단됐습니다. 완료된 캐시 정리는 되돌리지 않습니다."; return }
-            stage = "앱 전용 로그인 정보 삭제"
+            guard !terminating else { message = String(localized: "종료로 초기화가 중단됐습니다. 완료된 캐시 정리는 되돌리지 않습니다."); return }
+            stage = String(localized: "앱 전용 로그인 정보 삭제")
             try secrets.removeAll()
-            stage = "기본 설정 저장"
+            stage = String(localized: "기본 설정 저장")
             let fresh = ConnectionSettings()
             try settingsStore.save(fresh)
             settings = fresh; settingsCorrupt = false
             editorReveal = nil; localDraftID = nil; snapshotCleanupPending = false
             selectDefaultAccount(); applyAppearance()
-            message = "모든 앱 연결과 설정을 초기화했습니다. 원본 로그·CLI 로그인·서비스 승인 권한은 유지됩니다."
+            message = String(localized: "모든 앱 연결과 설정을 초기화했습니다. 원본 로그·CLI 로그인·서비스 승인 권한은 유지됩니다.")
         } catch {
             snapshot = await coordinator.current()
-            message = "\(stage) 실패 · 완료된 삭제는 되돌리지 않습니다. 파일·Keychain 권한을 확인하고 다시 시도하세요."
+            message = String(localized: "\(stage) 실패 · 완료된 삭제는 되돌리지 않습니다. 파일·Keychain 권한을 확인하고 다시 시도하세요.")
         }
     }
     func handle(_ url: URL) {
         guard url.scheme == "ailimit", url.user == nil, url.password == nil, url.port == nil,
               url.query == nil, url.fragment == nil else { return }
         NSApp.activate(ignoringOtherApps: true)
-        guard canChangeAccount else { message = "계정 저장 작업이 끝난 뒤 다시 여세요."; return }
+        guard canChangeAccount else { message = String(localized: "계정 저장 작업이 끝난 뒤 다시 여세요."); return }
         if url.host == "account", let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             let segments = components.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
             guard segments.count == 2, segments[0].isEmpty, let accountID = String(segments[1]).removingPercentEncoding else { return }
             if settings.connections.contains(where: { $0.id == accountID }) { selectAccount(accountID) }
-            else { addAccount(); message = "삭제되었거나 이 Mac에 없는 계정입니다. 위젯 편집에서 계정을 다시 선택하세요." }
+            else { addAccount(); message = String(localized: "삭제되었거나 이 Mac에 없는 계정입니다. 위젯 편집에서 계정을 다시 선택하세요.") }
         } else if url.host == "provider", let provider = ProviderID(rawValue: url.lastPathComponent) { selected = provider }
         else if url.host == "settings" { showOverview = true }
     }

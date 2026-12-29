@@ -19,7 +19,7 @@ public struct ResetCredit: Codable, Sendable {
 
 extension UsageFormat {
     public static func resetCreditsSummary(_ usage: UsageSnapshot?) -> String {
-        guard let credits = usage?.resetCredits else { return "리셋권 정보 미제공" }
-        return "리셋권 \(credits.availableCount)개"
+        guard let credits = usage?.resetCredits else { return String(localized: "리셋권 정보 미제공") }
+        return String(localized: "리셋권 \(String(credits.availableCount))개")
     }
 }

@@ -43,7 +43,7 @@ public enum ProviderID: String, Codable, CaseIterable, Sendable, Identifiable {
 public enum UsageSource: String, Codable, Sendable { case publicCLI, unofficialWeb, localLog, officialAPI }
 public enum MetricUnit: Codable, Sendable, Equatable {
     case percent, credits, requests, reportedUnits, currency(code: String), providerUnits(name: String)
-    public var label: String { switch self { case .percent: "%"; case .credits: "크레딧"; case .requests: "요청"; case .reportedUnits: "보고된 추가 사용 단위"; case .currency(let code): code; case .providerUnits(let name): name } }
+    public var label: String { switch self { case .percent: "%"; case .credits: String(localized: "크레딧"); case .requests: String(localized: "요청"); case .reportedUnits: String(localized: "보고된 추가 사용 단위"); case .currency(let code): code; case .providerUnits(let name): name } }
 }
 public enum ResetPrecision: String, Codable, Sendable {
     case exact, dateOnly, approximate, unknown
@@ -172,7 +172,7 @@ public struct ProviderState: Codable, Sendable, Identifiable {
         components.percentEncodedPath = "/" + connectionID.addingPercentEncoding(withAllowedCharacters: safeCharacters)!
         return components.url!
     }
-    public init(provider: ProviderID, status: ConnectionStatus = .disconnected, lastSuccess: UsageSnapshot? = nil, lastAttemptAt: Date? = nil, message: String? = nil, retryAfter: Date? = nil, localTokens: [TokenSummary] = [], localMessage: String? = nil, connectionID: String? = nil, accountName: String = "기본 계정") {
+    public init(provider: ProviderID, status: ConnectionStatus = .disconnected, lastSuccess: UsageSnapshot? = nil, lastAttemptAt: Date? = nil, message: String? = nil, retryAfter: Date? = nil, localTokens: [TokenSummary] = [], localMessage: String? = nil, connectionID: String? = nil, accountName: String = String(localized: "기본 계정")) {
         self.provider = provider; self.status = status; self.lastSuccess = lastSuccess; self.lastAttemptAt = lastAttemptAt; self.message = message; self.retryAfter = retryAfter; self.localTokens = localTokens; self.localMessage = localMessage
         self.connectionID = connectionID ?? provider.rawValue; self.accountName = accountName
     }
@@ -317,21 +317,21 @@ public enum QuotaLevel: Sendable, Equatable {
 public enum UsageFormat {
     public static func connectionStatusPresentation(_ status: ConnectionStatus) -> (label: String, symbol: String) {
         switch status {
-        case .disconnected: return ("구독 한도 미연결", "link.badge.plus")
-        case .loading: return ("갱신 중", "arrow.triangle.2.circlepath")
-        case .ready: return ("연결됨", "checkmark.circle")
-        case .needsAuthentication: return ("재로그인 필요", "exclamationmark.circle.fill")
-        case .unavailable: return ("조회 불가", "exclamationmark.circle.fill")
-        case .failed: return ("조회 실패", "exclamationmark.circle.fill")
+        case .disconnected: return (String(localized: "구독 한도 미연결"), "link.badge.plus")
+        case .loading: return (String(localized: "갱신 중"), "arrow.triangle.2.circlepath")
+        case .ready: return (String(localized: "연결됨"), "checkmark.circle")
+        case .needsAuthentication: return (String(localized: "재로그인 필요"), "exclamationmark.circle.fill")
+        case .unavailable: return (String(localized: "조회 불가"), "exclamationmark.circle.fill")
+        case .failed: return (String(localized: "조회 실패"), "exclamationmark.circle.fill")
         }
     }
     public static func limitTitle(seconds: Int64?) -> String {
-        guard let seconds, seconds > 0 else { return "한도 · 기간 미제공" }
-        if seconds == 604_800 { return "주간 한도" }
-        if seconds == 86_400 { return "일간 한도" }
-        if seconds % 3_600 == 0 { return "\(seconds / 3_600)시간 한도" }
-        if seconds % 60 == 0 { return "\(seconds / 60)분 한도" }
-        return "사용 한도"
+        guard let seconds, seconds > 0 else { return String(localized: "한도 · 기간 미제공") }
+        if seconds == 604_800 { return String(localized: "주간 한도") }
+        if seconds == 86_400 { return String(localized: "일간 한도") }
+        if seconds % 3_600 == 0 { return String(localized: "\(String(seconds / 3_600))시간 한도") }
+        if seconds % 60 == 0 { return String(localized: "\(String(seconds / 60))분 한도") }
+        return String(localized: "사용 한도")
     }
     public static func remainingPercent(_ window: QuotaWindow) -> Double? {
         guard !window.unlimited, let remaining = window.remainingPercent, remaining.isFinite else { return nil }
@@ -346,17 +346,17 @@ public enum UsageFormat {
     }
     public static func quotaWarning(_ window: QuotaWindow) -> String? {
         switch level(window) {
-        case .low: return "한도 임박"
-        case .exhausted: return "한도 소진"
-        case .exceeded: return "한도 초과"
+        case .low: return String(localized: "한도 임박")
+        case .exhausted: return String(localized: "한도 소진")
+        case .exceeded: return String(localized: "한도 초과")
         default: return nil
         }
     }
     public static func compactQuota(_ window: QuotaWindow) -> String {
-        if window.unlimited { return "무제한" }
-        if let remaining = remainingPercent(window) { return remaining.formatted(.number.precision(.fractionLength(0...1))) + "% 남음" }
-        if let remaining = window.remaining { return "잔여 " + amount(remaining, unit: window.unit) }
-        return "남은 비율 미제공"
+        if window.unlimited { return String(localized: "무제한") }
+        if let remaining = remainingPercent(window) { return String(localized: "\(remaining.formatted(.number.precision(.fractionLength(0...1))))% 남음") }
+        if let remaining = window.remaining { return String(localized: "잔여 \(amount(remaining, unit: window.unit))") }
+        return String(localized: "남은 비율 미제공")
     }
     public static func summaryWindows(_ usage: UsageSnapshot, maximum: Int) -> [QuotaWindow] {
         guard maximum > 0 else { return [] }
@@ -368,43 +368,43 @@ public enum UsageFormat {
     }
     public static func observationIssue(_ state: ProviderState, at now: Date, calendar: Calendar = .current) -> String? {
         guard let usage = state.lastSuccess else { return nil }
-        if usage.windows.contains(where: { $0.hasResetElapsed(at: now, calendar: calendar) }) { return "리셋 지남 · 갱신 필요" }
+        if usage.windows.contains(where: { $0.hasResetElapsed(at: now, calendar: calendar) }) { return String(localized: "리셋 지남 · 갱신 필요") }
         if usage.resetCredits?.credits?.contains(where: { $0.expiresAt.map { $0 <= now } ?? false }) == true {
-            return "리셋권 사용기한 지남 · 갱신 필요"
+            return String(localized: "리셋권 사용기한 지남 · 갱신 필요")
         }
         switch state.status {
-        case .needsAuthentication: return "재로그인 필요 · 마지막 확인 값"
-        case .failed, .unavailable: return "조회 실패 · 마지막 확인 값"
-        case .disconnected: return "구독 한도 미연결 · 마지막 확인 값"
-        default: return usage.isStale(at: now, calendar: calendar) ? "이전 관찰 · 갱신 필요" : nil
+        case .needsAuthentication: return String(localized: "재로그인 필요 · 마지막 확인 값")
+        case .failed, .unavailable: return String(localized: "조회 실패 · 마지막 확인 값")
+        case .disconnected: return String(localized: "구독 한도 미연결 · 마지막 확인 값")
+        default: return usage.isStale(at: now, calendar: calendar) ? String(localized: "이전 관찰 · 갱신 필요") : nil
         }
     }
     public static func resetSummary(_ window: QuotaWindow, at now: Date, calendar: Calendar = .current) -> String {
-        if window.hasResetElapsed(at: now, calendar: calendar) { return "리셋 지남 · 갱신 필요" }
+        if window.hasResetElapsed(at: now, calendar: calendar) { return String(localized: "리셋 지남 · 갱신 필요") }
         if window.resetPrecision == .dateOnly {
-            guard let date = window.resetDate else { return "리셋 날짜 확인 필요 · 시각 미제공" }
-            return date.rawValue + " 리셋 · 시각 미제공"
+            guard let date = window.resetDate else { return String(localized: "리셋 날짜 확인 필요 · 시각 미제공") }
+            return String(localized: "\(date.rawValue) 리셋 · 시각 미제공")
         }
-        guard let reset = window.resetsAt else { return "리셋 정보 미제공" }
+        guard let reset = window.resetsAt else { return String(localized: "리셋 정보 미제공") }
         guard window.resetPrecision == .exact else {
             let date = reset.formatted(.dateTime.month(.twoDigits).day(.twoDigits))
-            return (window.resetPrecision == .approximate ? "약 " : "") + date + " 리셋 · 시각 미제공"
+            return window.resetPrecision == .approximate ? String(localized: "약 \(date) 리셋 · 시각 미제공") : String(localized: "\(date) 리셋 · 시각 미제공")
         }
         let seconds = reset.timeIntervalSince(now)
-        if seconds < 60 { return "1분 이내 리셋" }
+        if seconds < 60 { return String(localized: "1분 이내 리셋") }
         let minutes = ceil(seconds / 60)
         let hours = floor(minutes / 60)
         let days = floor(hours / 24)
         func number(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0))) }
         if days > 0 {
             let remainder = hours.truncatingRemainder(dividingBy: 24)
-            return number(days) + "일" + (remainder > 0 ? " " + number(remainder) + "시간" : "") + " 후 리셋"
+            return remainder > 0 ? String(localized: "\(number(days))일 \(number(remainder))시간 후 리셋") : String(localized: "\(number(days))일 후 리셋")
         }
         if hours > 0 {
             let remainder = minutes.truncatingRemainder(dividingBy: 60)
-            return number(hours) + "시간" + (remainder > 0 ? " " + number(remainder) + "분" : "") + " 후 리셋"
+            return remainder > 0 ? String(localized: "\(number(hours))시간 \(number(remainder))분 후 리셋") : String(localized: "\(number(hours))시간 후 리셋")
         }
-        return number(minutes) + "분 후 리셋"
+        return String(localized: "\(number(minutes))분 후 리셋")
     }
 
     public static func resetTime(_ window: QuotaWindow, at now: Date) -> String? {
@@ -425,55 +425,56 @@ public enum UsageFormat {
 
     public static func resetLabel(_ window: QuotaWindow, at now: Date, calendar: Calendar = .current) -> String {
         if window.resetPrecision == .dateOnly {
-            guard let date = window.resetDate else { return "리셋 날짜 확인 필요 · 시각 미제공" }
-            return window.hasResetElapsed(at: now, calendar: calendar) ? "리셋 지남 · " + date.rawValue : date.rawValue + " 리셋 · 시각 미제공"
+            guard let date = window.resetDate else { return String(localized: "리셋 날짜 확인 필요 · 시각 미제공") }
+            return window.hasResetElapsed(at: now, calendar: calendar) ? String(localized: "리셋 지남 · \(date.rawValue)") : String(localized: "\(date.rawValue) 리셋 · 시각 미제공")
         }
-        guard let reset = window.resetsAt else { return "리셋 정보 미제공" }
-        let date = (window.resetPrecision == .approximate ? "약 " : "") + reset.formatted(date: .abbreviated, time: window.resetPrecision == .exact ? .shortened : .omitted)
-        return window.hasResetElapsed(at: now, calendar: calendar) ? "리셋 지남 · " + date : date + " 리셋"
+        guard let reset = window.resetsAt else { return String(localized: "리셋 정보 미제공") }
+        let formatted = reset.formatted(date: .abbreviated, time: window.resetPrecision == .exact ? .shortened : .omitted)
+        let date = window.resetPrecision == .approximate ? String(localized: "약 \(formatted)") : formatted
+        return window.hasResetElapsed(at: now, calendar: calendar) ? String(localized: "리셋 지남 · \(date)") : String(localized: "\(date) 리셋")
     }
     public static func menuTitle(_ state: ProviderState, at now: Date) -> String {
-        guard let usage = state.lastSuccess else { return state.displayTitle + " · 한도 미제공" }
-        let prefix = state.displayTitle + (observationIssue(state, at: now) == nil ? " · " : " · 이전 관찰 · ")
-        guard let window = usage.mostLimited ?? usage.windows.first(where: { !$0.unlimited }) ?? usage.windows.first else { return prefix + "한도 미제공" }
+        guard let usage = state.lastSuccess else { return state.displayTitle + " · " + String(localized: "한도 미제공") }
+        let prefix = state.displayTitle + (observationIssue(state, at: now) == nil ? " · " : " · " + String(localized: "이전 관찰") + " · ")
+        guard let window = usage.mostLimited ?? usage.windows.first(where: { !$0.unlimited }) ?? usage.windows.first else { return prefix + String(localized: "한도 미제공") }
         return prefix + window.title + " " + compactQuota(window) + (quotaWarning(window).map { " · " + $0 } ?? "")
     }
     public static func localTokens(_ state: ProviderState, at now: Date) -> String {
         guard let summary = state.localTokens.first(where: { $0.scope == "localSession" || $0.scope == "ompSession" }) ?? state.localTokens.first else {
-            if state.localMessage != nil { return "토큰 기록 · 확인 필요" }
-            return state.provider == .codex || state.provider == .claude ? "토큰 · 로컬 기록 연결 필요" : "토큰 수 미제공"
+            if state.localMessage != nil { return String(localized: "토큰 기록 · 확인 필요") }
+            return state.provider == .codex || state.provider == .claude ? String(localized: "토큰 · 로컬 기록 연결 필요") : String(localized: "토큰 수 미제공")
         }
         let scope: String
-        if summary.scope == "localSession" || summary.scope == "ompSession" { scope = "최근 세션" }
-        else if let start = summary.periodStart, Calendar.current.isDate(start, inSameDayAs: now) { scope = "오늘" }
-        else if let start = summary.periodStart, let end = summary.periodEnd, Calendar.current.dateComponents([.day], from: start, to: end).day == 7 { scope = "최근 7일" }
-        else { scope = "로컬 기록" }
+        if summary.scope == "localSession" || summary.scope == "ompSession" { scope = String(localized: "최근 세션") }
+        else if let start = summary.periodStart, Calendar.current.isDate(start, inSameDayAs: now) { scope = String(localized: "오늘") }
+        else if let start = summary.periodStart, let end = summary.periodEnd, Calendar.current.dateComponents([.day], from: start, to: end).day == 7 { scope = String(localized: "최근 7일") }
+        else { scope = String(localized: "로컬 기록") }
         let counters = summary.counters
         let value: String
-        if let total = counters.total { value = total.formatted() + " 토큰" }
+        if let total = counters.total { value = String(localized: "\(total.formatted()) 토큰") }
         else {
             var parts: [String] = []
-            if let input = counters.input { parts.append("입력 " + input.formatted()) }
-            if let output = counters.output { parts.append("출력 " + output.formatted()) }
-            value = parts.isEmpty ? "토큰 수 미제공" : parts.joined(separator: " · ")
+            if let input = counters.input { parts.append(String(localized: "입력 \(input.formatted())")) }
+            if let output = counters.output { parts.append(String(localized: "출력 \(output.formatted())")) }
+            value = parts.isEmpty ? String(localized: "토큰 수 미제공") : parts.joined(separator: " · ")
         }
-        let source = summary.scope == "ompSession" || summary.scope == "ompHistory" ? "이 Mac OMP" : "이 Mac"
-        return "\(source) \(scope) · " + value
-            + (summary.isPartial ? " · 일부 기록" : "")
-            + (now.timeIntervalSince(summary.observedAt) >= 900 ? " · 오래됨" : "")
-            + (state.localMessage != nil ? " · 확인 필요" : "")
+        let source = summary.scope == "ompSession" || summary.scope == "ompHistory" ? String(localized: "이 Mac OMP") : String(localized: "이 Mac")
+        return String(localized: "\(source) \(scope) · \(value)")
+            + (summary.isPartial ? " · " + String(localized: "일부 기록") : "")
+            + (now.timeIntervalSince(summary.observedAt) >= 900 ? " · " + String(localized: "오래됨") : "")
+            + (state.localMessage != nil ? " · " + String(localized: "확인 필요") : "")
     }
     public static func amount(_ amount: Decimal, unit: MetricUnit) -> String { "\(NSDecimalNumber(decimal: amount).stringValue) \(unit.label)" }
     public static func quota(_ window: QuotaWindow) -> String {
-        if window.unlimited { return "무제한" }
+        if window.unlimited { return String(localized: "무제한") }
         var parts = [compactQuota(window)]
         if let used = window.usedPercent, used.isFinite {
-            parts.append(used.formatted(.number.precision(.fractionLength(0...1))) + "% 사용")
-            if used > 100 { parts.append((used - 100).formatted(.number.precision(.fractionLength(0...1))) + "%p 초과") }
+            parts.append(String(localized: "\(used.formatted(.number.precision(.fractionLength(0...1))))% 사용"))
+            if used > 100 { parts.append(String(localized: "\((used - 100).formatted(.number.precision(.fractionLength(0...1))))%p 초과")) }
         }
-        if let used = window.used { parts.append("사용 " + amount(used, unit: window.unit)) }
-        if let limit = window.limit { parts.append("한도 " + amount(limit, unit: window.unit)) }
-        if let remaining = window.remaining, remainingPercent(window) != nil { parts.append("잔여 " + amount(remaining, unit: window.unit)) }
+        if let used = window.used { parts.append(String(localized: "사용 \(amount(used, unit: window.unit))")) }
+        if let limit = window.limit { parts.append(String(localized: "한도 \(amount(limit, unit: window.unit))")) }
+        if let remaining = window.remaining, remainingPercent(window) != nil { parts.append(String(localized: "잔여 \(amount(remaining, unit: window.unit))")) }
         return parts.joined(separator: " · ")
     }
 }

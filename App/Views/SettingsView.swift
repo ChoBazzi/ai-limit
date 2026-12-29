@@ -66,7 +66,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if model.settingsCorrupt {
-                        Label(model.message ?? "설정 읽기 실패", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Label(model.message ?? String(localized: "설정 읽기 실패"), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                         Button("손상된 설정 재설정", role: .destructive) { confirmReset = true }
                             .disabled(!model.canResetSettings)
                     }
@@ -199,7 +199,7 @@ private struct ConnectionEditor: View {
     @State private var loginExpanded = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack { ProviderMark(provider: id, size: 40); VStack(alignment: .leading, spacing: 4) { Text(model.selectedConnectionID == nil ? "새 \(id.title) 계정" : "연결 설정").font(.title2.weight(.semibold)); Text("로그인과 표시 설정을 계정별로 관리합니다.").font(.caption).foregroundStyle(.secondary) }; Spacer(); Link(destination: id.dashboard) { Image(systemName: "arrow.up.right.square").font(.title3) }.help("서비스 열기") }
+            HStack { ProviderMark(provider: id, size: 40); VStack(alignment: .leading, spacing: 4) { Text(model.selectedConnectionID == nil ? String(localized: "새 \(id.title) 계정") : String(localized: "연결 설정")).font(.title2.weight(.semibold)); Text("로그인과 표시 설정을 계정별로 관리합니다.").font(.caption).foregroundStyle(.secondary) }; Spacer(); Link(destination: id.dashboard) { Image(systemName: "arrow.up.right.square").font(.title3) }.help("서비스 열기") }
             HStack {
                 Picker("계정", selection: Binding(get: { model.selectedConnectionID ?? model.draft.id }, set: { model.selectAccount($0) })) {
                     ForEach(model.accounts) { account in Text(account.accountName).tag(account.id) }
@@ -214,9 +214,9 @@ private struct ConnectionEditor: View {
             }.disabled(model.busy || model.settingsCorrupt)
             Text(model.selectedConnectionID == nil
                  ? (model.isLocalOnlyDraft
-                    ? "원격 로그인 없이 폴더 선택·읽기 동의 후 저장합니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다."
-                    : "새 계정은 로그인과 사용량 확인에 성공한 뒤 저장됩니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다.")
-                 : "선택한 계정만 갱신·재로그인·삭제합니다. 계정별 한도는 합산하지 않습니다.")
+                    ? String(localized: "원격 로그인 없이 폴더 선택·읽기 동의 후 저장합니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다.")
+                    : String(localized: "새 계정은 로그인과 사용량 확인에 성공한 뒤 저장됩니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다."))
+                 : String(localized: "선택한 계정만 갱신·재로그인·삭제합니다. 계정별 한도는 합산하지 않습니다."))
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
             if id.supportsDirectLogin {
@@ -225,7 +225,7 @@ private struct ConnectionEditor: View {
                         Text(directInstructions).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         directLogin
                     }.padding(.top, 12)
-                } label: { Label(model.connection(id).enabled ? "로그인 관리 · 재연결" : "로그인하여 연결", systemImage: "lock.shield").font(.headline) }
+                } label: { Label(model.connection(id).enabled ? String(localized: "로그인 관리 · 재연결") : String(localized: "로그인하여 연결"), systemImage: "lock.shield").font(.headline) }
                     .id(anchor("login"))
                     .onChange(of: loginExpanded) { if !loginExpanded { model.cancelOAuth() } }
                 Toggle("고급: 기존 CLI / 수동 세션 연결", isOn: $legacyEnabled).font(.caption).disabled(model.busy)
@@ -245,7 +245,7 @@ private struct ConnectionEditor: View {
                         .focused($keyboardFocus, equals: .executable)
                         .accessibilityFocused($accessibilityFocus, equals: .executable)
                         .id(anchor("legacy"))
-                    Text(executable?.path ?? "선택하지 않음").font(.caption).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+                    Text(executable?.path ?? String(localized: "선택하지 않음")).font(.caption).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
                 }.disabled(model.busy)
                 if id == .codex {
                     HStack {
@@ -253,7 +253,7 @@ private struct ConnectionEditor: View {
                             .accessibilityLabel("별도 Codex 로그인 저장소 선택")
                         if codexHome != nil { Button("기본값") { codexHome = nil } }
                     }.disabled(model.busy)
-                    Text(codexHome?.path ?? "기본 Codex 로그인 저장소 사용").font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(codexHome?.path ?? String(localized: "기본 Codex 로그인 저장소 사용")).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             } else {
                 Label("세션은 사용량 조회보다 넓은 계정 권한을 가질 수 있습니다. 본인의 세션만 입력하세요. 앱 전용 Keychain에만 저장됩니다.", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
@@ -267,10 +267,10 @@ private struct ConnectionEditor: View {
                 Toggle("입력 내용 보기", isOn: $reveal).font(.caption)
             }
             if id == .claude && !model.organizations.isEmpty { Picker("Claude 조직", selection: $organization) { Text("조직 선택").tag(""); ForEach(model.organizations) { org in Text(org.name).tag(org.id) } } }
-            Toggle(id.unofficial ? "비공식 연동의 위험을 이해하고 사용량 읽기에 동의합니다." : "선택한 CLI를 실행하여 사용량을 읽는 데 동의합니다.", isOn: $consent).font(.caption).disabled(model.busy)
-                .accessibilityLabel(id.unofficial ? "비공식 연동과 사용량 읽기 동의" : "선택한 CLI 실행과 사용량 읽기 동의")
+            Toggle(id.unofficial ? String(localized: "비공식 연동의 위험을 이해하고 사용량 읽기에 동의합니다.") : String(localized: "선택한 CLI를 실행하여 사용량을 읽는 데 동의합니다."), isOn: $consent).font(.caption).disabled(model.busy)
+                .accessibilityLabel(id.unofficial ? String(localized: "비공식 연동과 사용량 읽기 동의") : String(localized: "선택한 CLI 실행과 사용량 읽기 동의"))
             HStack {
-                Button { Task { if await model.connect(id, rawSecret: secret, executable: executable, organization: organization.isEmpty ? nil : organization, codexHome: codexHome) { secret = "" } } } label: { HStack { if model.busy && model.oauthProgress == nil { ProgressView().controlSize(.small) }; Text(id.isCLI ? "기존 CLI 읽기 연결 저장" : "수동 세션 연결 테스트 및 저장") } }.buttonStyle(.borderedProminent).disabled(!consent || model.busy || model.settingsCorrupt || (id.isCLI ? executable == nil : secret.isEmpty))
+                Button { Task { if await model.connect(id, rawSecret: secret, executable: executable, organization: organization.isEmpty ? nil : organization, codexHome: codexHome) { secret = "" } } } label: { HStack { if model.busy && model.oauthProgress == nil { ProgressView().controlSize(.small) }; Text(id.isCLI ? String(localized: "기존 CLI 읽기 연결 저장") : String(localized: "수동 세션 연결 테스트 및 저장")) } }.buttonStyle(.borderedProminent).disabled(!consent || model.busy || model.settingsCorrupt || (id.isCLI ? executable == nil : secret.isEmpty))
             }
             }
             HStack {
@@ -291,8 +291,8 @@ private struct ConnectionEditor: View {
                 DisclosureGroup("로컬 기록 · 별도 읽기 동의", isExpanded: $localExpanded) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(id == .codex
-                         ? "~/.codex 폴더를 선택하세요. sessions와 archived_sessions의 가장 최근 세션 누적 카운터만 표시합니다. 계정/오늘/7일 총량이 아닙니다."
-                         : "~/.claude/projects 폴더를 선택하세요. 이 Mac의 assistant 기록을 오늘/최근 7일로 집계합니다. 삭제·누락된 기록은 알 수 없습니다.").font(.caption).foregroundStyle(.secondary)
+                         ? String(localized: "~/.codex 폴더를 선택하세요. sessions와 archived_sessions의 가장 최근 세션 누적 카운터만 표시합니다. 계정/오늘/7일 총량이 아닙니다.")
+                         : String(localized: "~/.claude/projects 폴더를 선택하세요. 이 Mac의 assistant 기록을 오늘/최근 7일로 집계합니다. 삭제·누락된 기록은 알 수 없습니다.")).font(.caption).foregroundStyle(.secondary)
                     Button("\(id.title) 로그 폴더 선택 및 읽기 동의") { Task { await model.connectLocal(id) } }
                         .disabled(model.settingsCorrupt || model.busy || model.terminating)
                         .focused($keyboardFocus, equals: .native)
@@ -352,7 +352,7 @@ private struct ConnectionEditor: View {
     }
     private var directLogin: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(id == .perplexity ? "AI Limit 전용 웹 로그인" : "브라우저에서 계정 연결").font(.headline)
+            Text(id == .perplexity ? String(localized: "AI Limit 전용 웹 로그인") : String(localized: "브라우저에서 계정 연결")).font(.headline)
             Text("다른 앱의 로그인 파일·Keychain·브라우저 쿠키 저장소를 읽지 않습니다. 새로 승인한 토큰은 AI Limit 전용 Keychain에 저장하며, 실제 사용량 조회에 성공해야 연결을 교체합니다.").font(.caption).foregroundStyle(.secondary)
             Text("비공식 인증 클라이언트 / 내부 API를 사용합니다. 승인 권한은 사용량 읽기보다 넓을 수 있고, 업체 정책·접근 제한에 따라 중단될 수 있습니다.").font(.caption).foregroundStyle(.secondary)
             if id == .codex {
@@ -363,7 +363,7 @@ private struct ConnectionEditor: View {
                 .accessibilityFocused($accessibilityFocus, equals: .directConsent)
                 .id(anchor("direct"))
             HStack {
-                Button(model.connection(id).enabled ? "\(id.title) 재로그인" : "\(id.title) 로그인") { model.startDirectLogin(id) }.buttonStyle(.borderedProminent).disabled(!oauthConsent || model.busy || model.settingsCorrupt)
+                Button(model.connection(id).enabled ? String(localized: "\(id.title) 재로그인") : String(localized: "\(id.title) 로그인")) { model.startDirectLogin(id) }.buttonStyle(.borderedProminent).disabled(!oauthConsent || model.busy || model.settingsCorrupt)
                 if model.oauthProgress != nil { Button("인증 취소") { model.cancelOAuth() }.disabled(!model.canCancelOAuth) }
             }
             if let code = model.oauthUserCode {
@@ -373,21 +373,21 @@ private struct ConnectionEditor: View {
             }
             if let progress = model.oauthProgress { HStack { ProgressView().controlSize(.small); Text(progress).font(.caption) } }
             if model.connection(id).enabled {
-                Label(model.connection(id).directAuthentication == true ? "직접 로그인 연결 사용 중" : "기존 연결 유지 중 · 직접 로그인 성공 후 교체됩니다.", systemImage: "link").font(.caption)
+                Label(model.connection(id).directAuthentication == true ? String(localized: "직접 로그인 연결 사용 중") : String(localized: "기존 연결 유지 중 · 직접 로그인 성공 후 교체됩니다."), systemImage: "link").font(.caption)
             }
         }.padding(16).background(id.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
     }
     private var directInstructions: String {
         switch id {
-        case .codex: "OpenAI 계정으로 브라우저에서 로그인하고 Codex 구독 한도·리셋·제공된 크레딧을 직접 조회합니다. Codex 설치가 필요하지 않습니다. ChatGPT 일반 채팅 한도와는 다릅니다."
-        case .claude: "Claude 계정의 5시간·주간·모델별 사용량을 조회합니다. 주의: Anthropic은 타사 앱의 Claude.ai 로그인 제공을 명시적으로 제한합니다. 이 비공식 연결은 공식 허가가 아니며 접근 차단 위험이 있습니다. 웹 세션에서만 제공되는 추가 결제 정보는 OAuth 조회와 다를 수 있습니다."
+        case .codex: String(localized: "OpenAI 계정으로 브라우저에서 로그인하고 Codex 구독 한도·리셋·제공된 크레딧을 직접 조회합니다. Codex 설치가 필요하지 않습니다. ChatGPT 일반 채팅 한도와는 다릅니다.")
+        case .claude: String(localized: "Claude 계정의 5시간·주간·모델별 사용량을 조회합니다. 주의: Anthropic은 타사 앱의 Claude.ai 로그인 제공을 명시적으로 제한합니다. 이 비공식 연결은 공식 허가가 아니며 접근 차단 위험이 있습니다. 웹 세션에서만 제공되는 추가 결제 정보는 OAuth 조회와 다를 수 있습니다.")
         case .antigravity: "" // Never shown: there is no direct login.
-        case .copilot: "브라우저에 인증 코드를 입력하여 Copilot 계정의 제공된 잔여 한도·크레딧·리셋 정보를 조회합니다. gh 설치나 GitHub App 등록이 필요하지 않습니다. 공개 개인 청구 보고서가 아닌 비공식 Copilot quota API를 사용합니다."
-        case .kiro: "AWS Builder ID 기기 인증으로 로그인하고 Kiro 크레딧·한도·보너스·리셋을 조회합니다. kiro-cli 설치나 개발자 앱 등록은 필요하지 않습니다. Google/GitHub 소셜 전용 계정은 이 Builder ID 연결과 별개입니다."
-        case .cursor: "Cursor 브라우저 로그인 승인을 받아 현재 청구 기간의 포함 사용량·한도·사용률을 직접 조회합니다. Cursor 에디터 설치나 Cookie 복사가 필요하지 않습니다."
-        case .grok: "xAI 기기 인증으로 로그인하고 Grok Build / 통합 크레딧 사용률·기간·제공된 추가 사용금액을 조회합니다. Grok CLI 설치는 필요하지 않습니다. 모든 Grok 웹 채팅·모델별 메시지 제한과 같지는 않습니다."
-        case .windsurf: "Devin 브라우저 로그인 후 같은 세션으로 Codeium 계열 일간·주간 잔여율을 조회합니다. Windsurf 설치가 필요하지 않습니다. 기존 Windsurf 계정의 이전·조직 상태에 따라 이 인증 경로를 사용할 수 없으며, Devin 클라우드 작업 잔액 조회가 아닙니다."
-        case .perplexity: "AI Limit의 격리된 웹 창에서 직접 로그인하여 크레딧 잔액·사용액·갱신일을 조회합니다. OAuth가 아닌 웹 세션 인증입니다. Google/Apple의 내장 브라우저 제한, 기업 SSO 또는 Cloudflare로 연결이 거부될 수 있습니다. 크레딧은 검색 횟수·토큰과 다릅니다."
+        case .copilot: String(localized: "브라우저에 인증 코드를 입력하여 Copilot 계정의 제공된 잔여 한도·크레딧·리셋 정보를 조회합니다. gh 설치나 GitHub App 등록이 필요하지 않습니다. 공개 개인 청구 보고서가 아닌 비공식 Copilot quota API를 사용합니다.")
+        case .kiro: String(localized: "AWS Builder ID 기기 인증으로 로그인하고 Kiro 크레딧·한도·보너스·리셋을 조회합니다. kiro-cli 설치나 개발자 앱 등록은 필요하지 않습니다. Google/GitHub 소셜 전용 계정은 이 Builder ID 연결과 별개입니다.")
+        case .cursor: String(localized: "Cursor 브라우저 로그인 승인을 받아 현재 청구 기간의 포함 사용량·한도·사용률을 직접 조회합니다. Cursor 에디터 설치나 Cookie 복사가 필요하지 않습니다.")
+        case .grok: String(localized: "xAI 기기 인증으로 로그인하고 Grok Build / 통합 크레딧 사용률·기간·제공된 추가 사용금액을 조회합니다. Grok CLI 설치는 필요하지 않습니다. 모든 Grok 웹 채팅·모델별 메시지 제한과 같지는 않습니다.")
+        case .windsurf: String(localized: "Devin 브라우저 로그인 후 같은 세션으로 Codeium 계열 일간·주간 잔여율을 조회합니다. Windsurf 설치가 필요하지 않습니다. 기존 Windsurf 계정의 이전·조직 상태에 따라 이 인증 경로를 사용할 수 없으며, Devin 클라우드 작업 잔액 조회가 아닙니다.")
+        case .perplexity: String(localized: "AI Limit의 격리된 웹 창에서 직접 로그인하여 크레딧 잔액·사용액·갱신일을 조회합니다. OAuth가 아닌 웹 세션 인증입니다. Google/Apple의 내장 브라우저 제한, 기업 SSO 또는 Cloudflare로 연결이 거부될 수 있습니다. 크레딧은 검색 횟수·토큰과 다릅니다.")
         }
     }
     /// The agy installer uses a hidden folder that the file dialog does not list.
@@ -440,35 +440,35 @@ private struct ConnectionEditor: View {
 
     private var secretPlaceholder: String {
         switch id {
-        case .claude: "sessionKey 값 또는 sessionKey를 포함한 Cookie header"
-        case .cursor: "usage-summary 요청의 Cookie header"
-        case .windsurf: "정확히 네 devin 필드의 JSON"
+        case .claude: String(localized: "sessionKey 값 또는 sessionKey를 포함한 Cookie header")
+        case .cursor: String(localized: "usage-summary 요청의 Cookie header")
+        case .windsurf: String(localized: "정확히 네 devin 필드의 JSON")
         case .perplexity: "authjs / next-auth session Cookie header"
-        case .grok: "Grok CLI의 key bearer 값만"
-        case .codex, .antigravity, .copilot, .kiro: "CLI 연결에는 세션 입력이 필요하지 않습니다"
+        case .grok: String(localized: "Grok CLI의 key bearer 값만")
+        case .codex, .antigravity, .copilot, .kiro: String(localized: "CLI 연결에는 세션 입력이 필요하지 않습니다")
         }
     }
 
     private var legacyInstructions: String {
         switch id {
         case .codex:
-            "Codex CLI를 설치하고 Terminal에서 개인 구독 계정으로 로그인한 뒤 codex 실행 파일을 선택하세요. API 키 로그인은 개인 구독 한도 조회에 사용할 수 없습니다. 별도 로그인 저장소를 쓰는 경우에만 CODEX_HOME 폴더를 선택하세요. 앱은 로그인 명령을 실행하지 않고 app-server의 계정·한도만 읽습니다."
+            String(localized: "Codex CLI를 설치하고 Terminal에서 개인 구독 계정으로 로그인한 뒤 codex 실행 파일을 선택하세요. API 키 로그인은 개인 구독 한도 조회에 사용할 수 없습니다. 별도 로그인 저장소를 쓰는 경우에만 CODEX_HOME 폴더를 선택하세요. 앱은 로그인 명령을 실행하지 않고 app-server의 계정·한도만 읽습니다.")
         case .claude:
-            "claude.ai/settings/usage에서 본인 계정으로 로그인한 뒤 개발자 도구 Network의 usage 요청에서 sessionKey 값 또는 이를 포함한 Cookie header를 복사하세요. API 키와 Claude Code OAuth(sk-ant-oat) 토큰은 입력하지 마세요. 여러 조직이 있으면 연결 테스트 후 원하는 조직을 직접 선택하세요. 이 비공식 방식도 Anthropic의 타사 세션 중개 허가를 의미하지 않습니다."
+            String(localized: "claude.ai/settings/usage에서 본인 계정으로 로그인한 뒤 개발자 도구 Network의 usage 요청에서 sessionKey 값 또는 이를 포함한 Cookie header를 복사하세요. API 키와 Claude Code OAuth(sk-ant-oat) 토큰은 입력하지 마세요. 여러 조직이 있으면 연결 테스트 후 원하는 조직을 직접 선택하세요. 이 비공식 방식도 Anthropic의 타사 세션 중개 허가를 의미하지 않습니다.")
         case .antigravity:
-            "Antigravity CLI agy 1.5.22 이상을 설치하고 Terminal에서 직접 로그인한 뒤 agy 실행 파일을 선택하세요(보통 ~/.local/bin/agy). 앱은 agy usage만 실행하며 Google 토큰을 읽거나 Google 서버에 직접 요청하지 않습니다. agy에 로그인된 계정의 한도를 표시하고, 자동 조회는 최소 10분 간격입니다. Gemini 웹앱 사용량이 아닙니다."
+            String(localized: "Antigravity CLI agy 1.5.22 이상을 설치하고 Terminal에서 직접 로그인한 뒤 agy 실행 파일을 선택하세요(보통 ~/.local/bin/agy). 앱은 agy usage만 실행하며 Google 토큰을 읽거나 Google 서버에 직접 요청하지 않습니다. agy에 로그인된 계정의 한도를 표시하고, 자동 조회는 최소 10분 간격입니다. Gemini 웹앱 사용량이 아닙니다.")
         case .cursor:
-            "cursor.com/dashboard에서 본인 계정으로 로그인한 뒤 개발자 도구 Network의 usage-summary 요청에서 Cookie header 전체를 복사하세요. 이름=값 형태의 Cookie를 입력하며 토큰 값만 입력하지 마세요. Cursor 직접 로그인 승인과는 별도의 수동 세션 방식입니다."
+            String(localized: "cursor.com/dashboard에서 본인 계정으로 로그인한 뒤 개발자 도구 Network의 usage-summary 요청에서 Cookie header 전체를 복사하세요. 이름=값 형태의 Cookie를 입력하며 토큰 값만 입력하지 마세요. Cursor 직접 로그인 승인과는 별도의 수동 세션 방식입니다.")
         case .copilot:
-            "GitHub CLI를 설치하고 Terminal에서 gh auth login --hostname github.com으로 본인 계정에 로그인한 뒤 gh 실행 파일을 선택하세요. 앱은 github.com의 Copilot 사용량을 gh api로 조회할 뿐 CLI 로그인을 실행하거나 gh auth token으로 토큰을 추출하지 않습니다."
+            String(localized: "GitHub CLI를 설치하고 Terminal에서 gh auth login --hostname github.com으로 본인 계정에 로그인한 뒤 gh 실행 파일을 선택하세요. 앱은 github.com의 Copilot 사용량을 gh api로 조회할 뿐 CLI 로그인을 실행하거나 gh auth token으로 토큰을 추출하지 않습니다.")
         case .windsurf:
-            "windsurf.com에 본인 계정으로 로그인한 뒤 개발자 도구 Application/Storage에서 devin_session_token, devin_auth1_token, devin_account_id, devin_primary_org_id를 직접 복사하세요. 정확히 이 네 필드만 가진 JSON으로 입력하고 모든 값은 비어 있지 않은 문자열이어야 합니다. 여러 줄은 ‘입력 내용 보기’를 켜서 입력할 수 있습니다. Cookie header나 파일 전체는 입력하지 마세요."
+            String(localized: "windsurf.com에 본인 계정으로 로그인한 뒤 개발자 도구 Application/Storage에서 devin_session_token, devin_auth1_token, devin_account_id, devin_primary_org_id를 직접 복사하세요. 정확히 이 네 필드만 가진 JSON으로 입력하고 모든 값은 비어 있지 않은 문자열이어야 합니다. 여러 줄은 ‘입력 내용 보기’를 켜서 입력할 수 있습니다. Cookie header나 파일 전체는 입력하지 마세요.")
         case .perplexity:
-            "www.perplexity.ai/account/usage의 본인 사용량 요청을 개발자 도구 Network에서 찾아 Cookie header를 복사하세요. __Secure-authjs.session-token, authjs.session-token, __Secure-next-auth.session-token, next-auth.session-token 중 지원되는 family가 필요합니다. .0, .1 등의 조각은 0부터 누락 없이 모두 포함하세요. 이름 없는 bare token은 받지 않으며 여러 family 중 첫 완전한 family만 사용합니다."
+            String(localized: "www.perplexity.ai/account/usage의 본인 사용량 요청을 개발자 도구 Network에서 찾아 Cookie header를 복사하세요. __Secure-authjs.session-token, authjs.session-token, __Secure-next-auth.session-token, next-auth.session-token 중 지원되는 family가 필요합니다. .0, .1 등의 조각은 0부터 누락 없이 모두 포함하세요. 이름 없는 bare token은 받지 않으며 여러 family 중 첫 완전한 family만 사용합니다.")
         case .grok:
-            "직접 grok login을 완료한 뒤 본인의 ~/.grok/auth.json에서 https://auth.x.ai::<client-id> 항목의 key bearer 값만 복사하세요. 파일 전체, refresh_token, xai- API 키, Cookie는 입력하지 마세요. 앱은 이 파일을 읽거나 갱신하지 않으며 만료되면 사용자가 로그인 후 새 값을 넣어야 합니다."
+            String(localized: "직접 grok login을 완료한 뒤 본인의 ~/.grok/auth.json에서 https://auth.x.ai::<client-id> 항목의 key bearer 값만 복사하세요. 파일 전체, refresh_token, xai- API 키, Cookie는 입력하지 마세요. 앱은 이 파일을 읽거나 갱신하지 않으며 만료되면 사용자가 로그인 후 새 값을 넣어야 합니다.")
         case .kiro:
-            "Kiro CLI를 설치하고 직접 로그인한 뒤 kiro-cli 실행 파일을 선택하세요. 앱은 chat --no-interactive /usage만 실행하며 로그인 파일이나 credential DB를 읽지 않습니다. 별도의 직접 AWS Builder ID 기기 인증과 혼동하지 마세요."
+            String(localized: "Kiro CLI를 설치하고 직접 로그인한 뒤 kiro-cli 실행 파일을 선택하세요. 앱은 chat --no-interactive /usage만 실행하며 로그인 파일이나 credential DB를 읽지 않습니다. 별도의 직접 AWS Builder ID 기기 인증과 혼동하지 마세요.")
         }
     }
 }
@@ -494,18 +494,18 @@ private struct DetailRecoveryView: View {
                         Button(authenticationActionTitle) { reveal(.login) }
                             .disabled(!canReveal)
                     case .failed:
-                        refreshButton("이 계정 다시 조회", blocked: backoff)
+                        refreshButton(String(localized: "이 계정 다시 조회"), blocked: backoff)
                         Button("연결 설정") { reveal(.login) }.disabled(!canReveal)
                     case .unavailable:
                         Link("서비스 열기", destination: state.provider.dashboard)
                         Button("연결 설정") { reveal(.login) }.disabled(!canReveal)
-                        refreshButton("이 계정 다시 조회", blocked: backoff)
+                        refreshButton(String(localized: "이 계정 다시 조회"), blocked: backoff)
                     case .loading:
                         ProgressView().controlSize(.small)
                         Text("사용량 조회 중").font(.callout)
                     case .ready:
                         if UsageFormat.observationIssue(state, at: context.date) != nil {
-                            refreshButton("이 계정 새로고침", blocked: backoff)
+                            refreshButton(String(localized: "이 계정 새로고침"), blocked: backoff)
                         } else {
                             Button("연결 설정") { reveal(.login) }.disabled(!canReveal)
                         }
@@ -527,8 +527,8 @@ private struct DetailRecoveryView: View {
     private var canReveal: Bool { model.canChangeAccount && !model.settingsCorrupt && !model.terminating }
     private var authenticationActionTitle: String {
         let connection = model.settings.connections.first { $0.id == state.connectionID }
-        if connection?.directAuthentication == true { return "다시 로그인 안내" }
-        return state.provider.isCLI ? "CLI 로그인 확인 안내" : "세션 교체 입력"
+        if connection?.directAuthentication == true { return String(localized: "다시 로그인 안내") }
+        return state.provider.isCLI ? String(localized: "CLI 로그인 확인 안내") : String(localized: "세션 교체 입력")
     }
     private func reveal(_ section: EditorSection) {
         let accountID = state.connectionID
@@ -599,20 +599,20 @@ private struct LocalSetupSheet: View {
     }
     private var sourceDescription: String {
         if source == .omp {
-            return "OMP의 선택 서비스 기록만 집계합니다. 주·월 토큰과 환산액에 사용할 수 있으며 다른 공급자의 기록은 섞지 않습니다."
+            return String(localized: "OMP의 선택 서비스 기록만 집계합니다. 주·월 토큰과 환산액에 사용할 수 있으며 다른 공급자의 기록은 섞지 않습니다.")
         }
         if provider == .codex {
-            return "Codex 기본 기록은 최근 로컬 세션의 누적 카운터입니다. 전체 계정 총량이 아니며 주·월 집계에서는 제외합니다. 주·월 집계에는 OMP 기록을 선택하세요."
+            return String(localized: "Codex 기본 기록은 최근 로컬 세션의 누적 카운터입니다. 전체 계정 총량이 아니며 주·월 집계에서는 제외합니다. 주·월 집계에는 OMP 기록을 선택하세요.")
         }
         if provider == .claude {
-            return "Claude 기본 기록은 이 Mac에 남은 assistant 기록을 집계합니다. 삭제되거나 누락된 기록은 알 수 없으며 원격 계정 총량이 아닙니다."
+            return String(localized: "Claude 기본 기록은 이 Mac에 남은 assistant 기록을 집계합니다. 삭제되거나 누락된 기록은 알 수 없으며 원격 계정 총량이 아닙니다.")
         }
-        return "Codex 기본 기록은 최근 세션 누적이며 주·월 집계에서 제외합니다. OMP 기록은 주·월 집계에 사용할 수 있습니다."
+        return String(localized: "Codex 기본 기록은 최근 세션 누적이며 주·월 집계에서 제외합니다. OMP 기록은 주·월 집계에 사용할 수 있습니다.")
     }
     private func finish() {
         guard canContinue, let provider else { return }
         if !model.finishLocalSetup(provider: provider, accountID: accountID.isEmpty ? nil : accountID, source: source) {
-            selectionError = "선택한 계정으로 이동할 수 없습니다. 계정과 진행 중 작업을 확인하세요."
+            selectionError = String(localized: "선택한 계정으로 이동할 수 없습니다. 계정과 진행 중 작업을 확인하세요.")
         }
     }
 }

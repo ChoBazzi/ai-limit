@@ -3,7 +3,7 @@ import AILimitShared
 
 public enum UsageError: Error, Sendable, LocalizedError {
     case authentication, unavailable(String), malformed, rateLimited(Date), transport, timeout, cancelled, configuration(String)
-    public var errorDescription: String? { switch self { case .authentication: "로그인이 만료되었거나 권한이 없습니다. 다시 연결하세요."; case .unavailable(let text), .configuration(let text): text; case .malformed: "응답 형식이 변경되었거나 올바르지 않습니다."; case .rateLimited: "요청 제한으로 다음 갱신까지 기다립니다."; case .transport: "연결에 실패했습니다. 네트워크와 설정을 확인하세요."; case .timeout: "조회 시간이 초과되었습니다."; case .cancelled: "조회가 취소되었습니다." } }
+    public var errorDescription: String? { switch self { case .authentication: String(localized: "로그인이 만료되었거나 권한이 없습니다. 다시 연결하세요."); case .unavailable(let text), .configuration(let text): text; case .malformed: String(localized: "응답 형식이 변경되었거나 올바르지 않습니다."); case .rateLimited: String(localized: "요청 제한으로 다음 갱신까지 기다립니다."); case .transport: String(localized: "연결에 실패했습니다. 네트워크와 설정을 확인하세요."); case .timeout: String(localized: "조회 시간이 초과되었습니다."); case .cancelled: String(localized: "조회가 취소되었습니다.") } }
 }
 public struct HTTPRequest: Sendable {
     public let url: URL; public var method: String = "GET"; public var headers: [String: String] = [:]; public var body: Data?; public var timeout: TimeInterval = 20
@@ -14,7 +14,7 @@ public struct HTTPResponse: Sendable {
     public init(status: Int, headers: [String: String] = [:], body: Data) { self.status = status; self.headers = headers; self.body = body }
     public func checked(now: Date) throws -> Data {
         let html = String(decoding: body.prefix(4096), as: UTF8.self).lowercased()
-        if html.contains("<html") && (html.contains("cloudflare") || html.contains("challenge")) { throw UsageError.unavailable("서비스 접속 제한(Cloudflare). 웹에서 접속 상태를 확인하세요.") }
+        if html.contains("<html") && (html.contains("cloudflare") || html.contains("challenge")) { throw UsageError.unavailable(String(localized: "서비스 접속 제한(Cloudflare). 웹에서 접속 상태를 확인하세요.")) }
         if status == 401 || status == 403 { throw UsageError.authentication }
         if status == 429 {
             let value = headers.first { $0.key.lowercased() == "retry-after" }?.value ?? ""
@@ -47,9 +47,9 @@ public struct SecureHTTPTransport: HTTPTransport {
             "auth.x.ai", "cli-chat-proxy.grok.com", "github.com", "api.github.com",
             "oidc.us-east-1.amazonaws.com", "management.us-east-1.kiro.dev"
         ]
-        guard request.url.scheme == "https", let host = request.url.host, origins.contains(host), request.url.port == nil || request.url.port == 443 else { throw UsageError.configuration("허용되지 않은 서비스 주소") }
+        guard request.url.scheme == "https", let host = request.url.host, origins.contains(host), request.url.port == nil || request.url.port == 443 else { throw UsageError.configuration(String(localized: "허용되지 않은 서비스 주소")) }
         if host == "github.com" {
-            guard request.method == "POST", ["/login/device/code", "/login/oauth/access_token"].contains(request.url.path), request.url.query == nil else { throw UsageError.configuration("허용되지 않은 OAuth 주소") }
+            guard request.method == "POST", ["/login/device/code", "/login/oauth/access_token"].contains(request.url.path), request.url.query == nil else { throw UsageError.configuration(String(localized: "허용되지 않은 OAuth 주소")) }
         }
         let config = URLSessionConfiguration.ephemeral; config.urlCache = nil; config.httpCookieStorage = nil; config.httpShouldSetCookies = false; config.timeoutIntervalForRequest = request.timeout; config.timeoutIntervalForResource = request.timeout
         let session = URLSession(configuration: config, delegate: RedirectPolicy(), delegateQueue: nil); defer { session.invalidateAndCancel() }
@@ -75,6 +75,6 @@ public struct FetchContext: Sendable {
     var saveRotated: (@Sendable (String) async -> Void)?
     public init(connection: Connection, secrets: any SecretStore, http: any HTTPTransport = SecureHTTPTransport(), process: any ProcessRunning = SafeProcessRunner(), now: @escaping @Sendable () -> Date = { Date() }) { self.connection = connection; self.secrets = secrets; self.http = http; self.process = process; self.now = now }
     public func secret() throws -> String { guard let value = try secrets.load(connection.id), !value.isEmpty else { throw UsageError.authentication }; return connection.directAuthentication == true ? value : try Credentials.unsealed(value, for: connection.provider) }
-    public func execute(_ arguments: [String], timeout: TimeInterval = 30, rpc: Bool = false) async throws -> ProcessOutput { guard connection.enabled, connection.consentedAt != nil, let url = connection.executable else { throw UsageError.configuration("실행 파일 선택과 읽기 동의가 필요합니다.") }; return try await process.run(ProcessRequest(executable: url, arguments: arguments, timeout: timeout, codexRPC: rpc, codexHome: connection.codexHome)) }
+    public func execute(_ arguments: [String], timeout: TimeInterval = 30, rpc: Bool = false) async throws -> ProcessOutput { guard connection.enabled, connection.consentedAt != nil, let url = connection.executable else { throw UsageError.configuration(String(localized: "실행 파일 선택과 읽기 동의가 필요합니다.")) }; return try await process.run(ProcessRequest(executable: url, arguments: arguments, timeout: timeout, codexRPC: rpc, codexHome: connection.codexHome)) }
     public func get(_ request: HTTPRequest) async throws -> Data { try await http.send(request).checked(now: now()) }
 }

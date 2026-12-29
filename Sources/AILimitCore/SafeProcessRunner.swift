@@ -27,7 +27,7 @@ public struct SafeProcessRunner: ProcessRunning {
 
     private func execute(_ request: ProcessRequest, cancellation: ProcessCancellation) throws -> ProcessOutput {
         guard !cancellation.isCancelled else { throw UsageError.cancelled }
-        guard FileManager.default.isExecutableFile(atPath: request.executable.path) else { throw UsageError.configuration("선택한 실행 파일을 찾을 수 없습니다. 다시 선택하세요.") }
+        guard FileManager.default.isExecutableFile(atPath: request.executable.path) else { throw UsageError.configuration(String(localized: "선택한 실행 파일을 찾을 수 없습니다. 다시 선택하세요.")) }
         let runtime = runtimeDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AI Limit/runtime", isDirectory: true)
         try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true)
         let input = Pipe(); let output = Pipe(); let errors = Pipe()
@@ -48,7 +48,7 @@ public struct SafeProcessRunner: ProcessRunning {
         defer { posix_spawn_file_actions_destroy(&actions) }
         guard posix_spawnattr_init(&attributes) == 0 else { throw UsageError.transport }
         defer { posix_spawnattr_destroy(&attributes) }
-        func check(_ result: Int32) throws { if result != 0 { throw UsageError.configuration("선택한 CLI를 실행할 수 없습니다.") } }
+        func check(_ result: Int32) throws { if result != 0 { throw UsageError.configuration(String(localized: "선택한 CLI를 실행할 수 없습니다.")) } }
         try check(posix_spawn_file_actions_adddup2(&actions, input.fileHandleForReading.fileDescriptor, STDIN_FILENO))
         try check(posix_spawn_file_actions_adddup2(&actions, output.fileHandleForWriting.fileDescriptor, STDOUT_FILENO))
         try check(posix_spawn_file_actions_adddup2(&actions, errors.fileHandleForWriting.fileDescriptor, STDERR_FILENO))

@@ -36,9 +36,9 @@ public struct CopilotDirectProvider: Sendable {
         }
         // The two quotas can report the same credit pool. Never sum them.
         if let credits = try quotas["premium_interactions"]["credits_used"].decimal() ?? quotas["chat"]["credits_used"].decimal() {
-            balances.append(BalanceMetric(id: "credits_used", title: "사용 크레딧", amount: credits, unit: .credits))
+            balances.append(BalanceMetric(id: "credits_used", title: String(localized: "사용 크레딧"), amount: credits, unit: .credits))
         }
-        guard !windows.isEmpty || !balances.isEmpty else { throw UsageError.unavailable("Copilot 계정의 한도·사용 크레딧이 제공되지 않았습니다.") }
+        guard !windows.isEmpty || !balances.isEmpty else { throw UsageError.unavailable(String(localized: "Copilot 계정의 한도·사용 크레딧이 제공되지 않았습니다.")) }
         try Task.checkCancellation()
         return UsageSnapshot(provider: .copilot, plan: json["copilot_plan"].string, windows: windows, balances: balances, source: .unofficialWeb, fetchedAt: context.now())
     }

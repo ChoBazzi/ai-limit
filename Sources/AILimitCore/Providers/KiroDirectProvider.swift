@@ -23,7 +23,7 @@ struct KiroDirectProvider: Sendable {
             "amz-sdk-invocation-id": UUID().uuidString.lowercased(), "amz-sdk-request": "attempt=1; max=1"
         ]))
         if response.status == 423 || (response.status == 403 && (try? JSON(data: response.body)["reason"].string) == "TemporarilySuspended") {
-            throw UsageError.unavailable("Kiro 계정의 서비스 이용이 제한되었습니다. Kiro에서 계정 상태를 확인하세요.")
+            throw UsageError.unavailable(String(localized: "Kiro 계정의 서비스 이용이 제한되었습니다. Kiro에서 계정 상태를 확인하세요."))
         }
         return try Self.decode(JSON(data: response.checked(now: context.now())), now: context.now())
     }
@@ -31,7 +31,7 @@ struct KiroDirectProvider: Sendable {
     static func decode(_ root: JSON, now: Date) throws -> UsageSnapshot {
         var windows: [QuotaWindow] = []
         for (index, item) in root["usageBreakdownList"].array.enumerated() {
-            let title = item["displayName"].string ?? item["resourceType"].string ?? "Kiro 사용량"
+            let title = item["displayName"].string ?? item["resourceType"].string ?? String(localized: "Kiro 사용량")
             let unit = metricUnit(item)
             let reset = item["nextDateReset"].date ?? root["nextDateReset"].date
             if let monthly = try window(item, id: "resource-\(index)", title: title, unit: unit, reset: reset) {
@@ -39,19 +39,19 @@ struct KiroDirectProvider: Sendable {
             }
             let trial = item["freeTrialInfo"]
             if trial["freeTrialStatus"].string == "ACTIVE", trial["freeTrialExpiry"].date.map({ $0 > now }) ?? true,
-               let window = try window(trial, id: "resource-\(index)-trial", title: title + " · 무료 체험", unit: unit,
-                                       reset: trial["freeTrialExpiry"].date, resetDescription: "무료 체험 만료") {
+               let window = try window(trial, id: "resource-\(index)-trial", title: String(localized: "\(title) · 무료 체험"), unit: unit,
+                                       reset: trial["freeTrialExpiry"].date, resetDescription: String(localized: "무료 체험 만료")) {
                 windows.append(window)
             }
             for (bonusIndex, bonus) in item["bonuses"].array.enumerated() {
                 guard bonus["status"].string == "ACTIVE", bonus["expiresAt"].date.map({ $0 > now }) ?? true else { continue }
-                if let window = try window(bonus, id: "resource-\(index)-bonus-\(bonusIndex)", title: title + " · 보너스 \(bonusIndex + 1)",
-                                           unit: unit, reset: bonus["expiresAt"].date, resetDescription: "보너스 만료") {
+                if let window = try window(bonus, id: "resource-\(index)-bonus-\(bonusIndex)", title: String(localized: "\(title) · 보너스 \(String(bonusIndex + 1))"),
+                                           unit: unit, reset: bonus["expiresAt"].date, resetDescription: String(localized: "보너스 만료")) {
                     windows.append(window)
                 }
             }
         }
-        guard !windows.isEmpty else { throw UsageError.unavailable("Kiro 계정에서 실제 사용량 한도가 제공되지 않습니다.") }
+        guard !windows.isEmpty else { throw UsageError.unavailable(String(localized: "Kiro 계정에서 실제 사용량 한도가 제공되지 않습니다.")) }
         return UsageSnapshot(provider: .kiro, plan: root["subscriptionInfo"]["subscriptionTitle"].string,
                              windows: windows, source: .unofficialWeb, fetchedAt: now)
     }
@@ -70,6 +70,6 @@ struct KiroDirectProvider: Sendable {
             return .providerUnits(name: unit)
         }
         if item["resourceType"].string == "AGENTIC_REQUEST" { return .credits }
-        return .providerUnits(name: item["resourceType"].string ?? "Kiro 보고 단위")
+        return .providerUnits(name: item["resourceType"].string ?? String(localized: "Kiro 보고 단위"))
     }
 }

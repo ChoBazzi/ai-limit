@@ -60,7 +60,7 @@ struct KiroDirectAuth: Sendable {
                 case "slow_down": interval += 5; continue
                 case "access_denied", "expired_token", "invalid_grant", "invalid_client", "unauthorized_client":
                     throw UsageError.authentication
-                default: throw UsageError.unavailable("AWS Builder ID 인증 요청을 완료할 수 없습니다.")
+                default: throw UsageError.unavailable(String(localized: "AWS Builder ID 인증 요청을 완료할 수 없습니다."))
                 }
             }
             let payload = try JSON(data: response.checked(now: client.now()))

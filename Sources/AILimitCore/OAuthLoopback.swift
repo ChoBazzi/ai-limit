@@ -9,7 +9,7 @@ public enum OAuthLoopback {
               ["127.0.0.1", "localhost"].contains(redirectURL.host ?? ""),
               let port = redirectURL.port, (1024...65535).contains(port),
               redirectURL.user == nil, redirectURL.password == nil, redirectURL.query == nil,
-              !state.isEmpty, timeout > 0, timeout.isFinite else { throw UsageError.configuration("잘못된 OAuth 콜백 설정") }
+              !state.isEmpty, timeout > 0, timeout.isFinite else { throw UsageError.configuration(String(localized: "잘못된 OAuth 콜백 설정")) }
         let session = try LoopbackSession(authorizationURL: authorizationURL, redirectURL: redirectURL, state: state, port: UInt16(port), openURL: openURL)
         return try await withTaskCancellationHandler {
             try await withThrowingTaskGroup(of: URL.self) { group in
@@ -44,7 +44,7 @@ private actor LoopbackSession {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!)
         do { listener = try NWListener(using: parameters) }
-        catch { throw UsageError.configuration("로컬 인증 포트를 열 수 없습니다. 다른 로그인 창을 닫고 다시 시도하세요.") }
+        catch { throw UsageError.configuration(String(localized: "로컬 인증 포트를 열 수 없습니다. 다른 로그인 창을 닫고 다시 시도하세요.")) }
     }
     func wait() async throws -> URL {
         if let outcome { return try outcome.get() }
@@ -54,7 +54,7 @@ private actor LoopbackSession {
             listener.stateUpdateHandler = { [weak self] state in
                 Task {
                     if case .ready = state { await self?.ready() }
-                    if case .failed = state { await self?.stop(UsageError.configuration("인증 콜백 포트를 사용할 수 없습니다. 다른 로그인 창을 닫고 다시 시도하세요.")) }
+                    if case .failed = state { await self?.stop(UsageError.configuration(String(localized: "인증 콜백 포트를 사용할 수 없습니다. 다른 로그인 창을 닫고 다시 시도하세요."))) }
                     if case .cancelled = state { await self?.listenerDidCancel() }
                 }
             }

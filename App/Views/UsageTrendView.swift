@@ -14,9 +14,9 @@ struct UsageTrendView: View {
         var days: Double { switch self { case .day: 1; case .week: 7; case .month: 30 } }
         var label: String {
             switch self {
-            case .day: "24시간"
-            case .week: "7일"
-            case .month: "30일"
+            case .day: String(localized: "24시간")
+            case .week: String(localized: "7일")
+            case .month: String(localized: "30일")
             }
         }
         var axisFormat: Date.FormatStyle { self == .day ? .dateTime.hour() : .dateTime.month(.defaultDigits).day() }
@@ -71,15 +71,15 @@ struct UsageTrendView: View {
             ForEach(series) { limit in
                 ForEach(limit.segments) { segment in
                     if segment.samples.count == 1, let point = segment.samples.first {
-                        PointMark(x: .value("관측 시각", point.date), y: .value("잔여 한도", remaining(point)))
+                        PointMark(x: .value(String(localized: "관측 시각"), point.date), y: .value(String(localized: "잔여 한도"), remaining(point)))
                             .foregroundStyle(limit.color)
                             .symbolSize(22)
                     } else {
                         ForEach(segment.samples, id: \.date) { point in
                             LineMark(
-                                x: .value("관측 시각", point.date),
-                                y: .value("잔여 한도", remaining(point)),
-                                series: .value("관측 구간", segment.id)
+                                x: .value(String(localized: "관측 시각"), point.date),
+                                y: .value(String(localized: "잔여 한도"), remaining(point)),
+                                series: .value(String(localized: "관측 구간"), segment.id)
                             )
                             .foregroundStyle(limit.color)
                             .lineStyle(limit.stroke)
@@ -163,6 +163,6 @@ struct UsageTrendView: View {
 
     private func summary(_ limit: Series) -> String {
         let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...1))
-        return "최근 \(limit.latest.formatted(format))%, 기간 중 최저 \(limit.lowest.formatted(format))%"
+        return String(localized: "최근 \(limit.latest.formatted(format))%, 기간 중 최저 \(limit.lowest.formatted(format))%")
     }
 }

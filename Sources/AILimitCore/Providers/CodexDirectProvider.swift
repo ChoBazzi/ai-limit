@@ -24,15 +24,15 @@ public struct CodexDirectProvider: Sendable {
         // Additive model limits and credit fields are confirmed by CodexBar
         // 22fbf3559024c9106e3f59847f86e490cafce87b CodexOAuthUsageFetcher.swift.
         for (index, extra) in json["additional_rate_limits"].array.enumerated() {
-            let name = extra["limit_name"].string ?? extra["metered_feature"].string ?? "모델 한도"
+            let name = extra["limit_name"].string ?? extra["metered_feature"].string ?? String(localized: "모델 한도")
             windows += try Self.windows(extra["rate_limit"], prefix: "model-\(index)-", name: name)
         }
         var balances: [BalanceMetric] = []
         if let balance = try json["credits"]["balance"].decimal() {
-            balances.append(BalanceMetric(id: "credits", title: "크레딧 잔액", amount: balance, unit: .credits))
+            balances.append(BalanceMetric(id: "credits", title: String(localized: "크레딧 잔액"), amount: balance, unit: .credits))
         }
         if json["credits"]["unlimited"].bool == true {
-            windows.append(QuotaWindow(id: "credits-unlimited", title: "크레딧", unit: .credits, unlimited: true))
+            windows.append(QuotaWindow(id: "credits-unlimited", title: String(localized: "크레딧"), unit: .credits, unlimited: true))
         }
         var resetCredits: ResetCredits?
         if let count = try? json["rate_limit_reset_credits"]["available_count"].integer() {
@@ -67,7 +67,7 @@ public struct CodexDirectProvider: Sendable {
         }
         try Task.checkCancellation()
         guard !windows.isEmpty || !balances.isEmpty || resetCredits != nil else {
-            throw UsageError.unavailable("Codex 계정의 사용 한도가 제공되지 않았습니다.")
+            throw UsageError.unavailable(String(localized: "Codex 계정의 사용 한도가 제공되지 않았습니다."))
         }
         return UsageSnapshot(provider: .codex, plan: json["plan_type"].string ?? rates["plan_type"].string,
                              windows: windows, balances: balances, source: .unofficialWeb, fetchedAt: context.now(),
