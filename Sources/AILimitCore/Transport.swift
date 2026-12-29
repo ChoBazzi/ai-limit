@@ -45,7 +45,6 @@ public struct SecureHTTPTransport: HTTPTransport {
             "auth.openai.com", "chatgpt.com", "cursor.com", "api2.cursor.sh",
             "windsurf.com", "api.devin.ai", "server.codeium.com", "www.perplexity.ai",
             "auth.x.ai", "cli-chat-proxy.grok.com", "github.com", "api.github.com",
-            "oauth2.googleapis.com", "www.googleapis.com", "cloudcode-pa.googleapis.com",
             "oidc.us-east-1.amazonaws.com", "management.us-east-1.kiro.dev"
         ]
         guard request.url.scheme == "https", let host = request.url.host, origins.contains(host), request.url.port == nil || request.url.port == 443 else { throw UsageError.configuration("허용되지 않은 서비스 주소") }

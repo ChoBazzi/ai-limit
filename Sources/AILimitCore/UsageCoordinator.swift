@@ -111,6 +111,9 @@ public actor UsageCoordinator {
     private var remoteRequests: [String: Int] = [:]
     private struct Backoff { var failures: Int; var retryAt: Date; var authentication: Bool }
     private static let maximumBackoff: TimeInterval = 1800
+    /// `agy usage` asks Google for fresh figures on every run, so only the user may ask more often.
+    /// Refresh ticks may arrive a moment early relative to the previous attempt.
+    private static let minimumAutomaticIntervals: [ProviderID: TimeInterval] = [.antigravity: 600 - 5]
     private var backoffs: [String: Backoff] = [:]
     private var stopped = false
     private var resetting = false
@@ -146,7 +149,8 @@ public actor UsageCoordinator {
         }
         // Nothing will ever be collected for these, but they are still the user's accounts.
         for (id, connection) in self.connections where !connection.enabled && connection.localConsentedAt == nil {
-            states[id] = ProviderState(provider: connection.provider, connectionID: id, accountName: connection.accountName)
+            let retired = connection.directAuthentication == true && !connection.provider.supportsDirectLogin
+            states[id] = ProviderState(provider: connection.provider, message: retired ? "Google 약관에 맞춰 Antigravity 직접 로그인을 제거했습니다. 공식 CLI agy로 다시 연결하고, Google 계정의 ‘연결된 앱’에서 이전 권한을 해제하세요." : nil, connectionID: id, accountName: connection.accountName)
         }
     }
     private var orderedIDs: [String] { ProviderID.allCases.flatMap { provider in order.filter { connections[$0]?.provider == provider } } }
@@ -358,13 +362,19 @@ public actor UsageCoordinator {
         for id in orderedIDs where only == nil || only == id {
             guard !transitioning.contains(id), !paused.contains(id), let connection = connections[id] else { continue }
             let generation = generations[id, default: 0]
-            let wantsRemote = connection.enabled && connection.consentedAt != nil && (online || trigger == .manual) && !isBackingOff(id, trigger: trigger)
+            let wantsRemote = connection.enabled && connection.consentedAt != nil && (online || trigger == .manual) && !isBackingOff(id, trigger: trigger) && !isTooSoon(connection, trigger: trigger)
             guard wantsRemote || connection.localConsentedAt != nil else { continue }
             if wantsRemote { remoteRequests[id] = generation }
             if let task = jobs[id] { pending.append(task); continue }
             let task = Task { await self.collect(connection, generation: generation) }; jobs[id] = task; pending.append(task)
         }
         return pending
+    }
+    private func isTooSoon(_ connection: Connection, trigger: RefreshTrigger) -> Bool {
+        guard trigger != .manual, let interval = Self.minimumAutomaticIntervals[connection.provider],
+              let last = states[connection.id]?.lastAttemptAt else { return false }
+        // A clock moved backwards must not postpone the next query indefinitely.
+        return (0..<interval).contains(now().timeIntervalSince(last))
     }
     private func isBackingOff(_ id: String, trigger: RefreshTrigger) -> Bool {
         guard let backoff = backoffs[id] else { return false }

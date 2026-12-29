@@ -2,9 +2,9 @@
 
 macOS 14 이상에서 개인 AI 구독과 코딩 도구의 **보고된 사용량**을 보여 주는 Swift 6 메뉴 막대 앱과 WidgetKit 확장입니다. 한국어 UI, 라이트/다크/시스템 테마, **서비스별 여러 계정**, 계정별 연결 동의와 선택적 로컬 토큰 보기를 제공합니다.
 
-**현재 검증 범위:** 9개 공급자의 합성 계약 fixture, 상태/보안/로컬 기록 회귀 테스트, unsigned 앱·확장 빌드, 실제 macOS 메뉴/설정 앱 실행을 검증했습니다. **모든 공급자의 실계정은 미검증**이며 Apple Team 서명을 사용한 실제 App Group 공유·WidgetKit 갤러리 등록은 미검증입니다.
+**현재 검증 범위:** 9개 공급자의 합성 계약 fixture, 상태/보안/로컬 기록 회귀 테스트, unsigned 앱·확장 빌드, 실제 macOS 메뉴/설정 앱 실행을 검증했습니다. **Antigravity만 실제 `agy` 1.6.4 로그인으로 조회를 확인**했고 나머지 공급자의 실계정은 미검증입니다. Apple Team 서명을 사용한 실제 App Group 공유·WidgetKit 갤러리 등록은 미검증입니다.
 
-**외부 앱 없는 직접 로그인:** Codex·Claude·Antigravity·Cursor·Copilot·Windsurf·Grok·Kiro의 자체 인증→사용량 조회 경로와 Perplexity의 앱 소유 웹 세션 연결을 구현했습니다. 공급자 CLI/에디터 설치, 다른 앱의 로그인 파일, 사용자의 GitHub App 등록이 필요하지 않습니다. 공개 네이티브 클라이언트와 내부 API를 사용하는 **비공식 연동**이며, 구현 존재·업체 정책·실계정 성공은 별개입니다. 모든 실계정은 미검증입니다.
+**외부 앱 없는 직접 로그인:** Codex·Claude·Cursor·Copilot·Windsurf·Grok·Kiro의 자체 인증→사용량 조회 경로와 Perplexity의 앱 소유 웹 세션 연결을 구현했습니다. **Antigravity는 예외로 공식 CLI `agy`로만 조회합니다.** 나머지 서비스에는 공급자 CLI/에디터 설치, 다른 앱의 로그인 파일, 사용자의 GitHub App 등록이 필요하지 않습니다. 공개 네이티브 클라이언트와 내부 API를 사용하는 **비공식 연동**이며, 구현 존재·업체 정책·실계정 성공은 별개입니다.
 
 ## 빌드와 실행
 
@@ -102,7 +102,7 @@ Dock 아이콘 대신 메뉴 막대의 **반짝임 아이콘** 또는 고정 계
 |---|---|---|
 | Codex 계정 한도 | 브라우저 OAuth PKCE | 한도별 사용률·리셋·플랜·제공된 크레딧 |
 | Claude | 브라우저 OAuth PKCE, **정책 제한 주의** | 5시간·주간·모델별 한도·리셋 |
-| Antigravity | Google OAuth PKCE | 실제 quota summary의 그룹/버킷 잔여율·리셋 |
+| Antigravity | 공식 CLI `agy usage --json`, 직접 로그인 없음 | 모델 그룹별 5시간·주간 한도의 잔여율·리셋 |
 | Cursor | 브라우저 PKCE 승인 + token polling | 현재 청구 기간 포함 사용량·USD 한도·pool 사용률 |
 | GitHub Copilot | Device OAuth, 개발자 앱 등록 불필요 | 내부 quota API의 플랜·잔여 한도·제공된 크레딧·리셋 |
 | Windsurf | Devin 브라우저 PKCE, 계정 호환성 조건부 | Codeium seat의 일간·주간 잔여율·리셋·플랜 |
@@ -123,7 +123,7 @@ Codex 브라우저가 기존 OpenAI 계정으로 자동 로그인한다면 브�
 
 Codex는 알려진 workspace ID와 subject가 모두 같거나 같은 토큰인 중복 연결을 거절합니다. 같은 조직의 다른 구성원은 workspace ID만 같다는 이유로 거절하지 않습니다. 기존 계정 재로그인에서 알려진 workspace/subject가 바뀌면 기존 연결을 유지하고 새 계정 추가를 안내합니다. 신원 필드가 없는 계정을 임의로 동일인으로 판단하지 않으며, 계정 이름은 사용자가 정한 표시용 이름입니다.
 
-다른 서비스도 재로그인에서 확인한 신원(Claude 계정·조직, GitHub·Google 사용자, Devin 사용자·조직, Kiro 프로필, Cursor·Grok 토큰의 사용자, Perplexity 이메일)이 저장된 계정과 다르면 기존 연결을 유지합니다. 저장된 신원이나 새 신원을 알 수 없거나 고급 수동 세션·CLI로 바꾸는 경우에는 비교하지 않습니다. 중복 연결 거절은 Codex에만 적용합니다.
+다른 서비스도 재로그인에서 확인한 신원(Claude 계정·조직, GitHub 사용자, Devin 사용자·조직, Kiro 프로필, Cursor·Grok 토큰의 사용자, Perplexity 이메일)이 저장된 계정과 다르면 기존 연결을 유지합니다. 저장된 신원이나 새 신원을 알 수 없거나 고급 수동 세션·CLI로 바꾸는 경우에는 비교하지 않습니다. 중복 연결 거절은 Codex에만 적용합니다.
 
 이전 단일 연결은 **기본 계정**으로 유지됩니다. 기존 Keychain 키·snapshot ID·메뉴 고정·위젯 선택을 보존하며, 마이그레이션 때문에 토큰을 읽거나 복사하지 않습니다. 새 계정에는 별도 UUID를 부여합니다. 삭제된 위젯 계정은 다른 계정으로 자동 대체되지 않습니다.
 
@@ -132,10 +132,10 @@ CLI 모드는 선택한 도구의 현재 로그인 저장소를 사용합니다.
 
 ### CLI 연결
 
-기존에 설치·로그인한 도구가 있는 사용자를 위한 **선택적 읽기 전용 연결**입니다. 설정에서 `고급: 기존 CLI / 수동 세션 연결`을 켜면 입력이 보입니다. 기본 직접 로그인은 이 도구를 사용하지 않습니다. 기존 CLI/수동 연결을 자동 변환하거나 토큰을 추출하지 않으며, 사용자가 새 로그인·quota 검증을 완료하면 교체합니다.
+기존에 설치·로그인한 도구가 있는 사용자를 위한 **선택적 읽기 전용 연결**입니다. 설정에서 `고급: 기존 CLI / 수동 세션 연결`을 켜면 입력이 보입니다. Antigravity는 이 방식만 지원하므로 입력이 항상 보입니다. 기본 직접 로그인은 이 도구를 사용하지 않습니다. 기존 CLI/수동 연결을 자동 변환하거나 토큰을 추출하지 않으며, 사용자가 새 로그인·quota 검증을 완료하면 교체합니다.
 
 - Codex 조회: `-s read-only -a never app-server`; initialize → initialized → account/read → account/rateLimits/read. API-key 계정은 개인 구독 조회로 인정하지 않습니다. 별도 `CODEX_HOME`은 직접 선택했을 때만 조회에 전달합니다. `account/login/start`는 더 이상 호출하지 않습니다.
-- Antigravity: `--version`과 `-p /usage --output-format json`만 실행합니다.
+- Antigravity: `--version`과 [`usage --json`](https://antigravity.google/docs/cli/commands/usage)만 실행합니다. `agy` 1.5.22 이상이 필요합니다. 이 명령은 매번 Google에서 값을 새로 받아오므로 자동 조회는 갱신 주기 설정과 관계없이 최소 10분 간격이며, **새로고침**은 바로 조회합니다. `agy`에 로그인된 계정 하나의 한도만 볼 수 있습니다.
 - Copilot 기존 모드: 사용자가 이미 로그인한 `gh`를 선택하면 `gh api --include`로만 조회합니다. 자체 OAuth 모드는 `gh`를 사용하지 않으며 기존 토큰을 추출하지도 않습니다.
 - Kiro: `chat --no-interactive /usage`; 일반 pipes만 사용하며 PTY나 credential DB를 읽지 않습니다.
 
@@ -144,7 +144,7 @@ CLI 모드는 선택한 도구의 현재 로그인 저장소를 사용합니다.
 ### 직접 로그인 절차
 
 1. 계정 관리에서 **로그인하여 연결** 또는 **로그인 관리 · 재연결**을 펼치고 해당 정책·계정·권한 제약을 읽습니다.
-2. 비공식 연동 동의 후 **서비스 이름 + 로그인**을 누릅니다. GitHub App 등록은 필요하지 않습니다. Antigravity는 아래 로컬 OAuth 설정이 먼저 필요합니다.
+2. 비공식 연동 동의 후 **서비스 이름 + 로그인**을 누릅니다. GitHub App 등록은 필요하지 않습니다.
 3. 브라우저 PKCE는 열린 공급자 로그인 화면을 사용합니다. Copilot·Grok·Kiro는 이 창에서 요청한 기기 코드만 승인하세요. 네이티브 클라이언트 ID를 사용하므로 승인 화면의 앱 이름은 AI Limit와 다를 수 있고, 승인 권한은 사용량 읽기보다 넓을 수 있습니다.
 4. Perplexity는 앱이 소유한 **임시 웹 창**에서 로그인합니다. Google/Apple의 내장 브라우저 제한이나 기업 SSO/Cloudflare로 거부될 수 있습니다. 외부 브라우저 쿠키를 가져오는 대체 경로를 자동 실행하지 않습니다.
 5. 로그인 후 **실제 quota 조회까지 성공해야** 선택한 연결을 저장합니다. 기존 계정과 다른 계정은 그때까지 유지합니다. 로그인 취소·로그인 영역 접기·대시보드 복귀·설정 창 닫기·서비스/계정 전환·앱 정상 종료는 진행 중 인증을 취소하며, 이미 시작한 저장 transaction은 마칩니다.
@@ -152,33 +152,16 @@ CLI 모드는 선택한 도구의 현재 로그인 저장소를 사용합니다.
 
 이전 **등록형 GitHub App + 개인 billing API** 경로는 제거했습니다. 해당 연결을 사용했다면 Copilot 화면에서 다시 로그인하세요. 기존 토큰을 다른 클라이언트 토큰으로 재해석하지 않습니다. 새 연결은 `/copilot_internal/user`의 quota이며, 이전 월간 총 사용/할인/순 청구 보고서와 섞지 않습니다.
 
-### Antigravity 로컬 OAuth 설정
+### Antigravity에 직접 로그인이 없는 이유
 
-Google OAuth 클라이언트 값은 소스와 앱 번들에 포함하지 않습니다. Antigravity 직접 로그인·토큰 갱신은 다음 파일에서 읽습니다. 다른 서비스와 Antigravity의 고급 CLI 연결에는 이 설정이 필요하지 않습니다.
+[Antigravity 약관](https://antigravity.google/terms) 6조는 Antigravity의 OAuth 토큰을 공식 프로그램 밖의 타사 앱에서 직접 쓰는 것을 금지하고, 수정하지 않은 CLI를 헤드리스 모드로 실행하는 것은 허용합니다(2026-12-29 확인). 그래서 앱은 Google 로그인과 내부 API 호출을 제공하지 않으며, 네트워크 허용 목록에도 Google 주소가 없습니다.
 
-`~/Library/Application Support/AI Limit/antigravity-oauth.json`
-
-사용 권한이 있는 OAuth 클라이언트의 값으로 아래 예시를 채우세요. 예시 문자열 자체는 로그인에 사용할 수 없습니다.
-
-```json
-{
-  "clientID": "YOUR_GOOGLE_OAUTH_CLIENT_ID",
-  "clientSecret": "YOUR_GOOGLE_OAUTH_CLIENT_SECRET"
-}
-```
-
-```sh
-chmod 600 "$HOME/Library/Application Support/AI Limit/antigravity-oauth.json"
-```
-
-파일이 없거나 필수 값이 비어 있으면 브라우저·토큰 요청 전에 설정 오류를 표시합니다. redirect URI는 `http://127.0.0.1:51121/oauth2callback`입니다. 사용자 access/refresh 토큰은 이 파일에 넣지 않으며 기존처럼 Keychain에 저장됩니다. 클라이언트를 변경했다면 해당 Google 계정을 다시 연결하세요.
-
-이 파일은 저장소 밖에 보관하고 공유하지 마세요. 저장소 루트로 복사한 같은 이름의 파일도 `.gitignore`에서 제외합니다. 자체 Google OAuth 클라이언트 등록만으로 Antigravity 사용량 API 접근이 보장되지는 않으며, 제3자 클라이언트 재사용과 서비스 정책의 제약은 별개입니다.
+이전 버전에서 Google로 로그인했다면 앱을 처음 실행할 때 해당 연결을 끄고 앱 전용 Keychain의 토큰을 지웁니다. 계정 이름·메뉴 고정·위젯 선택은 유지되며 `agy`로 다시 연결할 수 있습니다. 승인한 권한은 [Google 계정의 연결된 앱](https://myaccount.google.com/connections)에서 직접 해제하세요. 이전에 만든 `~/Library/Application Support/AI Limit/antigravity-oauth.json`은 더 이상 사용하지 않으므로 삭제해도 됩니다.
 
 ### 인증 수명과 보안 경계
 
 - PKCE S256, 암호학적 난수 state/verifier, loopback의 정확한 host/port/path/state와 단일 code를 검증합니다. listener는 **127.0.0.1**에만 bind하며 제한 시간·취소·잘못된 callback·점유된 포트를 처리합니다. 브라우저를 열기 전에 listener가 준비됩니다.
-- callback: Codex `http://localhost:1455/auth/callback`, Claude `http://localhost:53692/callback`, Antigravity `http://127.0.0.1:51121/oauth2callback`, Windsurf `http://127.0.0.1:57891/callback`. Cursor는 callback listener 대신 공급자의 승인 polling을 사용합니다.
+- callback: Codex `http://localhost:1455/auth/callback`, Claude `http://localhost:53692/callback`, Windsurf `http://127.0.0.1:57891/callback`. Cursor는 callback listener 대신 공급자의 승인 polling을 사용합니다.
 - Device Flow는 서버 lifetime 내에서 pending/slow_down을 처리하며 무기한 기다리지 않습니다. 기기 코드와 callback code는 설정·snapshot에 저장하지 않습니다.
 - access/refresh 토큰·반환된 만료·계정/project/클라이언트 등록 정보는 앱 전용 Keychain 레코드에만 보관합니다. provider binding을 검증하고, 알려진 만료 120초 전부터 갱신합니다. 회전된 refresh는 quota 조회 전에 저장해 quota 실패로 잃지 않습니다.
 - refresh가 없는 웹/Devin 세션은 실제 알려진 만료에서 재로그인합니다. 알 수 없는 수명을 임의 30일·영구 토큰으로 만들지 않습니다. Copilot의 실제 비만료 토큰은 허용합니다.
@@ -193,9 +176,9 @@ chmod 600 "$HOME/Library/Application Support/AI Limit/antigravity-oauth.json"
 |---|---|---|
 | Codex | [OpenCode PKCE](https://github.com/anomalyco/opencode/blob/7945de208964a49300d7f770d1a71d078db9a4c4/packages/opencode/src/plugin/openai/codex.ts), [wham usage](https://github.com/steipete/CodexBar/blob/22fbf3559024c9106e3f59847f86e490cafce87b/Sources/CodexBarCore/Providers/Codex/CodexOAuth/CodexOAuthUsageFetcher.swift) | 개인 Codex 구독, ChatGPT 일반 채팅과 별개 |
 | Claude | [pi-mono PKCE](https://github.com/badlogic/pi-mono/blob/11894012dd461232eb075bc890538b6866860a10/packages/ai/src/auth/oauth/anthropic.ts), [직접 usage 구현](https://github.com/flukelaster/LLM-Usage-Widget/tree/4e9ba459dff930af19d325dab4443892c4f2ce9b/Sources/UsageWidget/Providers/Claude) | [Anthropic 정책](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)은 타사 Claude.ai 로그인 제공을 명시적으로 제한. 구현됐다는 사실이 허가를 뜻하지 않음 |
-| Antigravity | [Quotio 자체 인증](https://github.com/nguyenphutrong/quotio/blob/e0ad2858e8cf25240f7736c955491004288dc12c/Packages/QuotioCore/Sources/QuotioInfrastructure/Accounts/MonitorOAuthAuthorizer.swift), [quota summary](https://github.com/nguyenphutrong/quotio/blob/e0ad2858e8cf25240f7736c955491004288dc12c/Packages/QuotioCore/Sources/QuotioInfrastructure/Quota/AntigravityQuotaFetcher.swift) | cloud-platform 포함 권한, 계정 접근 제한·제재 위험. 로그인 성공이나 모델 catalog만으로 quota 성공 처리하지 않음 |
+| Antigravity | [공식 `agy usage` 문서](https://antigravity.google/docs/cli/commands/usage), [약관 6조](https://antigravity.google/terms) | 공식 CLI 실행만 사용. 직접 인증·내부 API 없음 |
 | Copilot | [Device Flow](https://github.com/steipete/CodexBar/blob/22fbf3559024c9106e3f59847f86e490cafce87b/Sources/CodexBarCore/Providers/Copilot/CopilotDeviceFlow.swift), [internal quota](https://github.com/steipete/CodexBar/blob/22fbf3559024c9106e3f59847f86e490cafce87b/Sources/CodexBarCore/Providers/Copilot/CopilotUsageFetcher.swift) | 공개 클라이언트 재사용·내부 endpoint, 플랜별 반환 필드 차이 |
-| Kiro | Quotio의 위 자체 인증, [현재 management client](https://github.com/hj01857655/kiro-account-manager/blob/4c3a8d959514c27d1d092b22cd9a4695fb812dee/src-tauri/src/clients/kiro_client.rs) | Builder ID / us-east-1 경로. 소셜 전용·기업 IdC 계정 지원으로 확대하지 않음. 실제 받은 profile ARN만 사용 |
+| Kiro | [Quotio 자체 인증](https://github.com/nguyenphutrong/quotio/blob/e0ad2858e8cf25240f7736c955491004288dc12c/Packages/QuotioCore/Sources/QuotioInfrastructure/Accounts/MonitorOAuthAuthorizer.swift), [현재 management client](https://github.com/hj01857655/kiro-account-manager/blob/4c3a8d959514c27d1d092b22cd9a4695fb812dee/src-tauri/src/clients/kiro_client.rs) | Builder ID / us-east-1 경로. 소셜 전용·기업 IdC 계정 지원으로 확대하지 않음. 실제 받은 profile ARN만 사용 |
 | Cursor | [pi-cursor PKCE](https://github.com/Rahularya01/pi-cursor/blob/7a2ab5e43911b173320bfe06b6ea0cd0ad7a6f76/src/auth/oauth.ts), [동일 토큰 quota](https://github.com/Rahularya01/pi-cursor/blob/7a2ab5e43911b173320bfe06b6ea0cd0ad7a6f76/src/usage.ts) | 표준 Device Flow로 부르지 않음. 미제공 플랜/사용률을 Pro/0%로 추정하지 않음 |
 | Grok | [xAI 공식 인증](https://github.com/xai-org/grok-build/tree/f0e3be1100ef5252488e3be8bb0e91cf68d8c305/crates/codegen/xai-grok-login/src), [동일 토큰 billing·USD cents](https://github.com/xai-org/grok-build/blob/f0e3be1100ef5252488e3be8bb0e91cf68d8c305/crates/codegen/xai-grok-shell/src/extensions/billing.rs) | Build/통합 크레딧이며 모든 Grok 웹 메시지 제한은 아님. 공식 client의 권한은 read-only가 아님 |
 | Windsurf | [Devin PKCE](https://github.com/router-for-me/CLIProxyAPI/blob/acdace936fa7df2905500c7f5e0a97d683138dea/sdk/auth/devin.go), [동일 session→seat quota](https://github.com/router-for-me/CLIProxyAPI/blob/acdace936fa7df2905500c7f5e0a97d683138dea/internal/auth/devin/record.go) | 모든 기존 Windsurf 계정 호환성 미확인. 조직/이전 상태에 따라 거부될 수 있음. Devin 클라우드 작업 잔액 아님 |

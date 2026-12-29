@@ -33,11 +33,10 @@ extension DirectCredential {
         case .codex: ["accountID", "subject"]
         case .claude: ["accountID", "organizationID"]
         case .copilot: ["userID"]
-        case .antigravity: ["accountID"]
         case .windsurf: ["user_id", "org_id"]
         case .kiro: ["profileARN"]
         case .perplexity: ["email"]
-        case .cursor, .grok: []
+        case .cursor, .grok, .antigravity: []
         }
         var result = metadata.filter { keys.contains($0.key) && !$0.value.isEmpty }
         if provider == .cursor || provider == .grok { result["subject"] = DirectWebAuthSupport.jwtSubject(accessToken) }
@@ -133,7 +132,7 @@ public enum DirectAuthentication {
         case .codex: credential = try await CodexDirectAuth(http: http).signIn(ui: ui)
         case .claude: credential = try await ClaudeDirectAuth(http: http).signIn(ui: ui)
         case .copilot: credential = try await CopilotDirectAuth(http: http).signIn(ui: ui)
-        case .antigravity: credential = try await AntigravityDirectAuth(http: http).signIn(ui: ui)
+        case .antigravity: throw UsageError.configuration("Antigravity는 공식 CLI agy로만 연결합니다.")
         case .kiro: credential = try await KiroDirectAuth(http: http).signIn(ui: ui)
         case .cursor: credential = try await CursorDirectAuth(http: http).signIn(ui: ui)
         case .grok: credential = try await GrokDirectAuth(http: http).signIn(ui: ui)
@@ -148,12 +147,11 @@ public enum DirectAuthentication {
         case .codex: try await CodexDirectAuth(http: context.http, now: context.now).refresh(credential)
         case .claude: try await ClaudeDirectAuth(http: context.http, now: context.now).refresh(credential)
         case .copilot: try await CopilotDirectAuth(http: context.http, now: context.now).refresh(credential)
-        case .antigravity: try await AntigravityDirectAuth(http: context.http, now: context.now).refresh(credential)
         case .kiro: try await KiroDirectAuth(http: context.http, now: context.now).refresh(credential)
         case .cursor: try await CursorDirectAuth(http: context.http, now: context.now).refresh(credential)
         case .grok: try await GrokDirectAuth(http: context.http, now: context.now).refresh(credential)
         case .windsurf: try await WindsurfDirectAuth(http: context.http, now: context.now).refresh(credential)
-        case .perplexity: throw UsageError.authentication
+        case .perplexity, .antigravity: throw UsageError.authentication
         }
     }
 }
@@ -217,7 +215,7 @@ struct AuthenticatedUsageProvider: UsageProvider {
         case .codex: return try await CodexDirectProvider().fetch(context: context, credential: credential)
         case .claude: return try await ClaudeDirectProvider().fetch(context: context, credential: credential)
         case .copilot: return try await CopilotDirectProvider().fetch(context: context, credential: credential)
-        case .antigravity: return try await AntigravityDirectProvider().fetch(context: context, credential: credential)
+        case .antigravity: throw UsageError.authentication
         case .kiro: return try await KiroDirectProvider().fetch(context: context, credential: credential)
         case .cursor: return try await CursorDirectProvider().fetch(context: context, credential: credential)
         case .grok: return try await GrokDirectProvider().fetch(context: context, credential: credential)

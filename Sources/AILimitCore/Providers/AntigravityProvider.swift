@@ -1,15 +1,18 @@
 import Foundation
 import AILimitShared
 public struct AntigravityProvider: UsageProvider {
+    /// First version with the `usage` subcommand; an older one could take it for a prompt.
+    private static let minimumVersion = [1, 5, 22]
     public let id: ProviderID = .antigravity
     public init() {}
     public func fetch(context: FetchContext) async throws -> UsageSnapshot {
         let version = String(decoding: try requireCLI(await context.execute(["--version"])), as: UTF8.self)
         let regex = try NSRegularExpression(pattern: #"\b(\d+)\.(\d+)\.(\d+)\b"#)
-        guard let match = regex.firstMatch(in: version, range: NSRange(version.startIndex..., in: version)) else { throw UsageError.configuration("agy 1.1.11 이상으로 업데이트하세요.") }
+        let outdated = UsageError.configuration("agy 1.5.22 이상으로 업데이트하세요.")
+        guard let match = regex.firstMatch(in: version, range: NSRange(version.startIndex..., in: version)) else { throw outdated }
         let parts = (1...3).map { Int((version as NSString).substring(with: match.range(at: $0))) ?? 0 }
-        guard !parts.lexicographicallyPrecedes([1, 1, 11]) else { throw UsageError.configuration("agy 1.1.11 이상으로 업데이트하세요.") }
-        let json = try JSON(data: requireCLI(await context.execute(["-p", "/usage", "--output-format", "json"], timeout: 90)))
+        guard !parts.lexicographicallyPrecedes(Self.minimumVersion) else { throw outdated }
+        let json = try JSON(data: requireCLI(await context.execute(["usage", "--json"], timeout: 90)))
         guard json["status"].string == "SUCCESS", json["command"]["name"].string == "usage" else { throw UsageError.malformed }
         var windows: [QuotaWindow] = []
         for (groupIndex, group) in json["command"]["data"]["groups"].array.enumerated() {

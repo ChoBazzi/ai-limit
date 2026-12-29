@@ -32,6 +32,9 @@ public enum ProviderID: String, Codable, CaseIterable, Sendable, Identifiable {
     }
     public var isCLI: Bool { [.codex, .antigravity, .copilot, .kiro].contains(self) }
     public var unofficial: Bool { ![.codex, .antigravity, .kiro].contains(self) }
+    /// Antigravity's terms forbid using its sign-in tokens outside the official client,
+    /// but allow running that client headless.
+    public var supportsDirectLogin: Bool { self != .antigravity }
     public var dashboard: URL {
         let address = switch self { case .codex: "https://chatgpt.com/codex/cloud/settings/analytics#usage"; case .claude: "https://claude.ai/settings/usage"; case .antigravity: "https://antigravity.google/"; case .cursor: "https://cursor.com/dashboard"; case .copilot: "https://github.com/settings/copilot"; case .windsurf: "https://windsurf.com/profile"; case .perplexity: "https://www.perplexity.ai/account/usage"; case .grok: "https://grok.com/"; case .kiro: "https://app.kiro.dev/account/usage" }
         return URL(string: address)!

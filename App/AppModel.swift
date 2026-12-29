@@ -94,6 +94,8 @@ final class AppModel: ObservableObject {
         usageHistory = historyStore.load()
         hasSharingLocation = SnapshotReader.groupURL() != nil
         do { settings = try settingsStore.load() } catch { settingsCorrupt = true; message = "설정 파일이 손상되었습니다. 자동으로 덮어쓰지 않습니다. 재설정을 선택하세요." }
+        let retiredLogins = settings.disableUnsupportedLogins()
+        if !retiredLogins.isEmpty { Task { await removeRetiredLogins(retiredLogins) } }
         selectDefaultAccount()
         loop = Task { [weak self] in
             guard let self else { return }; snapshot = await coordinator.current()
@@ -128,6 +130,18 @@ final class AppModel: ObservableObject {
                 guard let self, self.oauthWindow.map(ObjectIdentifier.init) == closedWindowID else { return }
                 self.cancelOAuth()
             }
+        }
+    }
+    /// The accounts are already off. Their mark is cleared only after the token is gone,
+    /// so a failed removal is tried again at the next launch.
+    private func removeRetiredLogins(_ accountIDs: [String]) async {
+        for id in accountIDs {
+            do { try await secrets.removeDetached(id) } catch { continue }
+            var updated = settings
+            // The user may have reconnected or deleted the account meanwhile.
+            guard let index = updated.connections.firstIndex(where: { $0.id == id && $0.directAuthentication == true && !$0.enabled }) else { continue }
+            updated.connections[index].directAuthentication = nil
+            do { try settingsStore.save(updated); settings = updated } catch { continue }
         }
     }
     /// Low Power Mode lengthens the chosen interval without changing the setting.
@@ -372,7 +386,7 @@ final class AppModel: ObservableObject {
         return panel.runModal() == .OK ? panel.url : nil
     }
     func startDirectLogin(_ id: ProviderID) {
-        guard !terminating, !settingsCorrupt, !busy, oauthTask == nil else { return }
+        guard id.supportsDirectLogin, !terminating, !settingsCorrupt, !busy, oauthTask == nil else { return }
         var candidate = connection(id)
         do { candidate.accountName = try validatedAccountName() }
         catch { message = (error as? UsageError)?.localizedDescription; return }
@@ -508,7 +522,7 @@ final class AppModel: ObservableObject {
         switch provider {
         case .codex: hosts = ["auth.openai.com"]
         case .claude: hosts = ["claude.ai"]
-        case .antigravity: hosts = ["accounts.google.com"]
+        case .antigravity: hosts = []
         case .copilot: hosts = ["github.com"]
         case .cursor: hosts = ["cursor.com"]
         case .grok: hosts = ["auth.x.ai"]

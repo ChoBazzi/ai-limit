@@ -8,7 +8,17 @@ struct FixtureHTTP: HTTPTransport {
 }
 struct FixtureProcess: ProcessRunning {
     var data: Data
-    func run(_ request: ProcessRequest) async throws -> ProcessOutput { ProcessOutput(stdout: request.arguments == ["--version"] ? Data("agy 1.1.11".utf8) : data, status: 0) }
+    func run(_ request: ProcessRequest) async throws -> ProcessOutput { ProcessOutput(stdout: request.arguments == ["--version"] ? Data("agy 1.5.22".utf8) : data, status: 0) }
+}
+actor RecordingProcess: ProcessRunning {
+    private let version: String
+    private let data: Data
+    private(set) var commands: [[String]] = []
+    init(version: String, data: Data) { self.version = version; self.data = data }
+    func run(_ request: ProcessRequest) async throws -> ProcessOutput {
+        commands.append(request.arguments)
+        return ProcessOutput(stdout: request.arguments == ["--version"] ? Data(version.utf8) : data, status: 0)
+    }
 }
 func fixture(_ name: String) throws -> Data { try Data(contentsOf: Bundle.module.resourceURL!.appendingPathComponent("Fixtures/" + name)) }
 let fixedNow = Date(timeIntervalSince1970: 1_790_553_600)
@@ -45,6 +55,27 @@ final class ProviderTests: XCTestCase {
         let value = try await AntigravityProvider().fetch(context: testContext(.antigravity, cli: fixture("antigravity.json")))
         XCTAssertEqual(value.windows.count, 1); XCTAssertEqual(value.windows[0].remainingPercent, 25); XCTAssertTrue(value.windows[0].title.contains("Gemini"))
         do { _ = try await AntigravityProvider().fetch(context: testContext(.antigravity, cli: Data("{\"status\":\"SUCCESS\",\"command\":{\"name\":\"prompt\"}}".utf8))); XCTFail("Wrong command accepted") } catch {}
+    }
+    func testAntigravityRunsOnlyTheOfficialUsageCommand() async throws {
+        for (version, commands) in [("1.5.22", [["--version"], ["usage", "--json"]]), ("1.6.4", [["--version"], ["usage", "--json"]]),
+                                    ("1.5.21", [["--version"]]), ("unknown", [["--version"]])] {
+            let process = RecordingProcess(version: version, data: try fixture("antigravity.json"))
+            var context = testContext(.antigravity); context.process = process
+            do {
+                _ = try await AntigravityProvider().fetch(context: context)
+                XCTAssertEqual(commands.count, 2, "Outdated version accepted: \(version)")
+            } catch UsageError.configuration { XCTAssertEqual(commands.count, 1, version) }
+            let ran = await process.commands
+            XCTAssertEqual(ran, commands)
+        }
+    }
+    func testAntigravityMissingDisabledAndCatalogAreNotFullQuota() async throws {
+        for data in [#"{"models":{"gemini":{"quotaInfo":{"remainingFraction":1}}}}"#,
+                     #"{"groups":[{"name":"Gemini","buckets":[{"name":"session"},{"name":"weekly","disabled":true,"remaining_fraction":1}]}]}"#,
+                     #"{"groups":[{"name":"Gemini","buckets":[{"name":"session","remaining_fraction":1.01}]}]}"#] {
+            let report = Data("{\"status\":\"SUCCESS\",\"command\":{\"name\":\"usage\",\"data\":\(data)}}".utf8)
+            do { _ = try await AntigravityProvider().fetch(context: testContext(.antigravity, cli: report)); XCTFail("Invented quota: \(data)") } catch UsageError.unavailable {}
+        }
     }
     func testCursorKeepsPercentScaleAndCents() async throws {
         let value = try await CursorProvider().fetch(context: testContext(.cursor, responses: ["/api/usage-summary": HTTPResponse(status: 200, body: try fixture("cursor.json"))], secret: "cursor=test"))

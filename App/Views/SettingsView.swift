@@ -112,7 +112,7 @@ struct SettingsView: View {
             }.disabled(!model.canResetSettings)
             Button("취소", role: .cancel) {}
         } message: {
-            Text("모든 계정 연결, AI Limit 전용 Keychain, 로컬 기록 읽기 동의, 메뉴 고정·화면 모드와 저장된 사용량 캐시를 초기화합니다. 원본 로그, CLI 로그인, 외부 서비스 계정·승인 권한과 별도 Antigravity OAuth 설정 파일은 삭제하지 않습니다. 일부 단계가 실패하면 이미 삭제한 항목은 복원되지 않습니다.")
+            Text("모든 계정 연결, AI Limit 전용 Keychain, 로컬 기록 읽기 동의, 메뉴 고정·화면 모드와 저장된 사용량 캐시를 초기화합니다. 원본 로그, CLI 로그인, 외부 서비스 계정·승인 권한은 삭제하지 않습니다. 일부 단계가 실패하면 이미 삭제한 항목은 복원되지 않습니다.")
         }
     }
     private var overview: some View {
@@ -219,22 +219,28 @@ private struct ConnectionEditor: View {
                  : "선택한 계정만 갱신·재로그인·삭제합니다. 계정별 한도는 합산하지 않습니다.")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
-            DisclosureGroup(isExpanded: $loginExpanded) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(directInstructions).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    directLogin
-                }.padding(.top, 12)
-            } label: { Label(model.connection(id).enabled ? "로그인 관리 · 재연결" : "로그인하여 연결", systemImage: "lock.shield").font(.headline) }
-                .id(anchor("login"))
-                .onChange(of: loginExpanded) { if !loginExpanded { model.cancelOAuth() } }
-            Toggle("고급: 기존 CLI / 수동 세션 연결", isOn: $legacyEnabled).font(.caption).disabled(model.busy)
-            if legacyEnabled {
+            if id.supportsDirectLogin {
+                DisclosureGroup(isExpanded: $loginExpanded) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(directInstructions).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        directLogin
+                    }.padding(.top, 12)
+                } label: { Label(model.connection(id).enabled ? "로그인 관리 · 재연결" : "로그인하여 연결", systemImage: "lock.shield").font(.headline) }
+                    .id(anchor("login"))
+                    .onChange(of: loginExpanded) { if !loginExpanded { model.cancelOAuth() } }
+                Toggle("고급: 기존 CLI / 수동 세션 연결", isOn: $legacyEnabled).font(.caption).disabled(model.busy)
+            } else {
+                Label("공식 CLI로 연결", systemImage: "terminal").font(.headline)
+            }
+            if legacyEnabled || !id.supportsDirectLogin {
             Text(legacyInstructions).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             if id.isCLI {
-                Text("이미 설치·로그인한 도구의 선택적 읽기 전용 연결입니다. 자체 OAuth의 대체 방법으로 자동 설치하거나 실행하지 않습니다.").font(.caption).foregroundStyle(.secondary)
+                if id.supportsDirectLogin {
+                    Text("이미 설치·로그인한 도구의 선택적 읽기 전용 연결입니다. 자체 OAuth의 대체 방법으로 자동 설치하거나 실행하지 않습니다.").font(.caption).foregroundStyle(.secondary)
+                }
                 HStack {
-                    Button("실행 파일 선택") { executable = model.chooseFile(directory: false) }
+                    Button("실행 파일 선택") { if let file = model.chooseFile(directory: false, initialDirectory: executableDirectory) { executable = file } }
                         .accessibilityLabel("실행 파일 선택")
                         .focused($keyboardFocus, equals: .executable)
                         .accessibilityFocused($accessibilityFocus, equals: .executable)
@@ -375,7 +381,7 @@ private struct ConnectionEditor: View {
         switch id {
         case .codex: "OpenAI 계정으로 브라우저에서 로그인하고 Codex 구독 한도·리셋·제공된 크레딧을 직접 조회합니다. Codex 설치가 필요하지 않습니다. ChatGPT 일반 채팅 한도와는 다릅니다."
         case .claude: "Claude 계정의 5시간·주간·모델별 사용량을 조회합니다. 주의: Anthropic은 타사 앱의 Claude.ai 로그인 제공을 명시적으로 제한합니다. 이 비공식 연결은 공식 허가가 아니며 접근 차단 위험이 있습니다. 웹 세션에서만 제공되는 추가 결제 정보는 OAuth 조회와 다를 수 있습니다."
-        case .antigravity: "Google 계정으로 로그인하고 Antigravity 모델 그룹의 한도·리셋을 조회합니다. agy 설치는 필요하지 않지만 README에 안내된 로컬 OAuth 설정(clientID·clientSecret)이 필요합니다. Google 신원 로그인 성공과 quota 접근 권한은 별개이며, 타사 접근에 따른 제한·계정 제재 위험이 있습니다. Gemini 웹앱 사용량이 아닙니다."
+        case .antigravity: "" // Never shown: there is no direct login.
         case .copilot: "브라우저에 인증 코드를 입력하여 Copilot 계정의 제공된 잔여 한도·크레딧·리셋 정보를 조회합니다. gh 설치나 GitHub App 등록이 필요하지 않습니다. 공개 개인 청구 보고서가 아닌 비공식 Copilot quota API를 사용합니다."
         case .kiro: "AWS Builder ID 기기 인증으로 로그인하고 Kiro 크레딧·한도·보너스·리셋을 조회합니다. kiro-cli 설치나 개발자 앱 등록은 필요하지 않습니다. Google/GitHub 소셜 전용 계정은 이 Builder ID 연결과 별개입니다."
         case .cursor: "Cursor 브라우저 로그인 승인을 받아 현재 청구 기간의 포함 사용량·한도·사용률을 직접 조회합니다. Cursor 에디터 설치나 Cookie 복사가 필요하지 않습니다."
@@ -383,6 +389,11 @@ private struct ConnectionEditor: View {
         case .windsurf: "Devin 브라우저 로그인 후 같은 세션으로 Codeium 계열 일간·주간 잔여율을 조회합니다. Windsurf 설치가 필요하지 않습니다. 기존 Windsurf 계정의 이전·조직 상태에 따라 이 인증 경로를 사용할 수 없으며, Devin 클라우드 작업 잔액 조회가 아닙니다."
         case .perplexity: "AI Limit의 격리된 웹 창에서 직접 로그인하여 크레딧 잔액·사용액·갱신일을 조회합니다. OAuth가 아닌 웹 세션 인증입니다. Google/Apple의 내장 브라우저 제한, 기업 SSO 또는 Cloudflare로 연결이 거부될 수 있습니다. 크레딧은 검색 횟수·토큰과 다릅니다."
         }
+    }
+    /// The agy installer uses a hidden folder that the file dialog does not list.
+    private var executableDirectory: URL? {
+        if let executable { return executable.deletingLastPathComponent() }
+        return id == .antigravity ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin") : nil
     }
     private func anchor(_ section: String) -> String { "\(connectionID)-\(section)" }
     private var refreshBlocked: Bool {
@@ -401,7 +412,7 @@ private struct ConnectionEditor: View {
         switch request.section {
         case .login:
             let connection = model.connection(id)
-            if connection.enabled && connection.directAuthentication != true {
+            if !id.supportsDirectLogin || (connection.enabled && connection.directAuthentication != true) {
                 legacyEnabled = true
                 target = id.isCLI ? .executable : .secret
                 sectionAnchor = "legacy"
@@ -445,7 +456,7 @@ private struct ConnectionEditor: View {
         case .claude:
             "claude.ai/settings/usage에서 본인 계정으로 로그인한 뒤 개발자 도구 Network의 usage 요청에서 sessionKey 값 또는 이를 포함한 Cookie header를 복사하세요. API 키와 Claude Code OAuth(sk-ant-oat) 토큰은 입력하지 마세요. 여러 조직이 있으면 연결 테스트 후 원하는 조직을 직접 선택하세요. 이 비공식 방식도 Anthropic의 타사 세션 중개 허가를 의미하지 않습니다."
         case .antigravity:
-            "Antigravity CLI agy 1.1.11 이상을 설치하고 직접 로그인한 뒤 agy 실행 파일을 선택하세요. 앱은 버전과 /usage JSON 보고서만 조회하며 설치·로그인을 실행하지 않습니다. 이 CLI 방식에는 직접 Google 로그인용 antigravity-oauth.json 설정 파일이 필요하지 않습니다."
+            "Antigravity CLI agy 1.5.22 이상을 설치하고 Terminal에서 직접 로그인한 뒤 agy 실행 파일을 선택하세요(보통 ~/.local/bin/agy). 앱은 agy usage만 실행하며 Google 토큰을 읽거나 Google 서버에 직접 요청하지 않습니다. agy에 로그인된 계정의 한도를 표시하고, 자동 조회는 최소 10분 간격입니다. Gemini 웹앱 사용량이 아닙니다."
         case .cursor:
             "cursor.com/dashboard에서 본인 계정으로 로그인한 뒤 개발자 도구 Network의 usage-summary 요청에서 Cookie header 전체를 복사하세요. 이름=값 형태의 Cookie를 입력하며 토큰 값만 입력하지 마세요. Cursor 직접 로그인 승인과는 별도의 수동 세션 방식입니다."
         case .copilot:

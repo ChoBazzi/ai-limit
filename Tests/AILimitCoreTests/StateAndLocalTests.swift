@@ -250,6 +250,6 @@ final class StateAndLocalTests: XCTestCase {
         }
     }
     func testHTTPSOriginRestriction() async {
-        for url in ["http://claude.ai/api/organizations", "https://example.com/", "https://claude.ai:444/api/organizations"] { do { _ = try await SecureHTTPTransport().send(HTTPRequest(url)); XCTFail("Forbidden origin reached") } catch {} }
+        for url in ["https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", "https://oauth2.googleapis.com/token", "http://claude.ai/api/organizations", "https://example.com/", "https://claude.ai:444/api/organizations"] { do { _ = try await SecureHTTPTransport().send(HTTPRequest(url)); XCTFail("Forbidden origin reached") } catch {} }
     }
 }

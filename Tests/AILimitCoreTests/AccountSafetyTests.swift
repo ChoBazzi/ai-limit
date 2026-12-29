@@ -144,6 +144,32 @@ final class AccountSafetyTests: XCTestCase {
         }
     }
 
+    func testAntigravityAutomaticQueriesStayTenMinutesApart() async throws {
+        let clock = TestClock(); let process = RecordingProcess(version: "1.6.4", data: try fixture("antigravity.json"))
+        let store = SnapshotStore(groupURL: nil, fallbackDirectory: try directory())
+        let account = Connection(provider: .antigravity, enabled: true, executable: URL(fileURLWithPath: "/fixture/agy"), consentedAt: fixedNow, id: "a")
+        func coordinator() -> UsageCoordinator { UsageCoordinator(connections: [account], secrets: SuppliedSecret(""), process: process, store: store, now: { clock.now }) }
+        func queries() async -> Int { await process.commands.filter { $0 == ["usage", "--json"] }.count }
+        let first = coordinator()
+        await first.refresh(trigger: .scheduled)
+        var count = await queries(); XCTAssertEqual(count, 1)
+        clock.advance(300)
+        await first.refresh(trigger: .scheduled); await first.refresh(trigger: .activation)
+        count = await queries(); XCTAssertEqual(count, 1, "Neither the timer nor opening the menu may ask again")
+        await first.shutdown()
+        let restarted = coordinator()
+        await restarted.refresh(trigger: .scheduled)
+        count = await queries(); XCTAssertEqual(count, 1, "Restarting the app does not reset the interval")
+        await restarted.refresh(trigger: .manual)
+        count = await queries(); XCTAssertEqual(count, 2)
+        clock.advance(599)
+        await restarted.refresh(trigger: .scheduled)
+        count = await queries(); XCTAssertEqual(count, 3, "A ten-minute timer must not skip every other round")
+        clock.advance(-3600)
+        await restarted.refresh(trigger: .scheduled)
+        count = await queries(); XCTAssertEqual(count, 4, "A clock moved backwards does not stop queries")
+    }
+
     func testLocalRecordsKeepUpdatingWhileProviderBacksOff() async throws {
         let logs = try directory(); let http = MutableHTTP()
         await http.configure(status: 401)
@@ -231,7 +257,7 @@ final class AccountSafetyTests: XCTestCase {
             DirectCredential(provider: provider, accessToken: token, metadata: metadata)
         }
         for (provider, key) in [(ProviderID.codex, "accountID"), (.codex, "subject"), (.claude, "accountID"), (.claude, "organizationID"), (.copilot, "userID"),
-                                (.antigravity, "accountID"), (.windsurf, "user_id"), (.windsurf, "org_id"), (.kiro, "profileARN"), (.perplexity, "email")] {
+                                (.windsurf, "user_id"), (.windsurf, "org_id"), (.kiro, "profileARN"), (.perplexity, "email")] {
             let saved = credential(provider, [key: "work"])
             XCTAssertTrue(credential(provider, [key: "personal"]).belongsToDifferentAccount(than: saved), "\(provider) \(key)")
             XCTAssertFalse(credential(provider, [key: "work"]).belongsToDifferentAccount(than: saved), "\(provider) \(key)")

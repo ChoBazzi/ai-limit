@@ -85,6 +85,18 @@ public struct ConnectionSettings: Codable, Sendable {
         try values.encode(alertRecoveries, forKey: .alertRecoveries)
         try values.encode(refreshMinutes, forKey: .refreshMinutes)
     }
+    /// Turns off saved direct logins of services that no longer support them. The account
+    /// keeps its ID, name and `directAuthentication`, which marks a token still to be removed.
+    public mutating func disableUnsupportedLogins() -> [String] {
+        var disabled: [String] = []
+        for index in connections.indices where connections[index].directAuthentication == true && !connections[index].provider.supportsDirectLogin {
+            connections[index].enabled = false
+            connections[index].consentedAt = nil
+            connections[index].credentialReference = nil
+            disabled.append(connections[index].id)
+        }
+        return disabled
+    }
     private func validate() throws {
         var ids: Set<String> = []
         guard connections.allSatisfy({ Connection.validID($0.id) && !$0.accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && ids.insert($0.id).inserted }) else {
@@ -132,6 +144,11 @@ extension SecretStore {
                 secretQueue.async { load.finish(Result { try self.load(accountID) }) }
             }
         } onCancel: { load.cancel() }
+    }
+    public func removeDetached(_ accountID: String) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            secretQueue.async { continuation.resume(with: Result { try self.remove(accountID) }) }
+        }
     }
     /// Not cancellable: a rotated token must be stored once its exchange succeeded.
     func saveDetached(_ secret: String, for accountID: String) async throws {
