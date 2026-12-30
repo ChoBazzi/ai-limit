@@ -24,7 +24,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "gauge.with.dots.needle.67percent").symbolRenderingMode(.hierarchical).font(.title2.weight(.bold)).foregroundStyle(.indigo)
-                    VStack(alignment: .leading, spacing: 2) { Text("AI Limit").font(.title3.bold()); Text("나의 AI 사용량").font(.caption).foregroundStyle(.secondary) }
+                    VStack(alignment: .leading, spacing: 2) { Text("AI Limit").font(.title3.bold()); Text("나의 AI 사용량").font(.subheadline).foregroundStyle(.subdued) }
                 }.padding(22)
                 List {
                     Button { model.showOverview = true } label: {
@@ -39,7 +39,7 @@ struct SettingsView: View {
                                     Text(provider.title).font(.subheadline.weight(.medium))
                                     Spacer()
                                     let count = model.settings.connections.reduce(0) { $0 + ($1.provider == provider ? 1 : 0) }
-                                    if count > 0 { Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                                    if count > 0 { Text("\(count)").font(.subheadline.monospacedDigit()).foregroundStyle(.subdued) }
                                 }.padding(.vertical, 4).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                                 .listRowBackground(!model.showOverview && model.selected == provider ? provider.accent.opacity(0.12) : Color.clear)
@@ -48,17 +48,17 @@ struct SettingsView: View {
                     Section("웹 서비스") {
                         Link(destination: URL(string: "https://chatgpt.com/")!) { Label("ChatGPT 열기", systemImage: "arrow.up.right") }
                         Link(destination: URL(string: "https://gemini.google.com/")!) { Label("Gemini 열기", systemImage: "arrow.up.right") }
-                        Text("채팅 사용량 자동 조회는 미포함").font(.caption2).foregroundStyle(.secondary)
+                        Text("채팅 사용량 자동 조회는 미포함").font(.subheadline).foregroundStyle(.subdued)
                     }
                 }.listStyle(.sidebar).disabled(!model.canChangeAccount)
                 VStack(alignment: .leading, spacing: 10) {
                     Picker("화면 모드", selection: $model.settings.theme) { Text("시스템").tag("system"); Text("라이트").tag("light"); Text("다크").tag("dark") }
                         .onChange(of: model.settings.theme) { model.persistPreferences() }
-                    Label(model.refreshStatusText, systemImage: model.isOnline ? "arrow.triangle.2.circlepath" : "wifi.slash").font(.caption2).foregroundStyle(.secondary)
-                    Button("앱 설정") { model.showingAppSettings = true }
-                        .font(.caption).accessibilityHint("갱신 주기, 한도 알림, 자동 실행, 업데이트와 진단")
+                    Label(model.refreshStatusText, systemImage: model.isOnline ? "arrow.triangle.2.circlepath" : "wifi.slash").font(.subheadline).foregroundStyle(.subdued)
+                    Button("앱 설정") { model.showingAppSettings = true }.keyboardShortcut(",").help("앱 설정 (⌘,)")
+                        .font(.subheadline).accessibilityHint("갱신 주기, 한도 알림, 자동 실행, 업데이트와 진단")
                     Button("위젯 추가 및 공유 안내") { model.showingWidgetHelp = true }
-                        .font(.caption).accessibilityHint("공유 저장 상태와 macOS 위젯 추가 방법")
+                        .font(.subheadline).accessibilityHint("공유 저장 상태와 macOS 위젯 추가 방법")
                 }.padding(18)
             }.navigationSplitViewColumnWidth(min: 210, ideal: 225, max: 260)
         } detail: {
@@ -80,13 +80,13 @@ struct SettingsView: View {
                     if model.showOverview { overview }
                     else {
                         HStack {
-                            Button { model.showOverview = true } label: { Label("대시보드", systemImage: "chevron.left") }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(!model.canChangeAccount)
+                            Button { model.showOverview = true } label: { Label("대시보드", systemImage: "chevron.left") }.buttonStyle(.plain).foregroundStyle(.subdued).disabled(!model.canChangeAccount)
                             Spacer()
-                            Text("계정 관리").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            Text("계정 관리").font(.subheadline.weight(.semibold)).foregroundStyle(.subdued)
                         }
                         if let state = selectedState {
                             DetailRecoveryView(state: state)
-                            UsageCard(state: state)
+                            UsageCard(state: state) { EmptyView() }
                             if state.lastSuccess?.windows.isEmpty == false {
                                 UsageTrendView(state: state, history: model.usageHistory).padding(24)
                                     .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
@@ -116,37 +116,37 @@ struct SettingsView: View {
         }
     }
     private var overview: some View {
-        let states = self.states
+        let states = UsageFormat.byUrgency(self.states, at: model.menuDate)
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 7) {
                     Text("사용량 대시보드").font(.system(size: 30, weight: .bold, design: .rounded))
-                    Text("기간별 남은 한도와 로컬 토큰을 계정별로.").font(.subheadline).foregroundStyle(.secondary)
+                    Text("기간별 남은 한도와 로컬 토큰을 계정별로.").font(.subheadline).foregroundStyle(.subdued)
                 }
                 Spacer()
                 Button { Task { await model.coordinator.refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                    .help("전체 새로고침").accessibilityLabel("전체 새로고침").disabled(model.busy || states.isEmpty)
+                    .keyboardShortcut("r").help("전체 새로고침 (⌘R)").accessibilityLabel("전체 새로고침").disabled(model.busy || states.isEmpty)
                 Menu {
                     ForEach(ProviderID.allCases) { provider in Button(provider.title) { model.selected = provider; model.addAccount() } }
                 } label: { Label("계정 추가", systemImage: "plus") }.menuStyle(.borderlessButton).fixedSize().padding(.horizontal, 12).padding(.vertical, 7)
                     .background(Color.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 8)).disabled(!model.canChangeAccount || model.settingsCorrupt)
             }
             if !states.isEmpty {
-                Text("등록 \(states.count) · 관찰값 있음 \(states.filter { $0.lastSuccess != nil }.count) · 연결 확인 필요 \(states.filter { [.needsAuthentication, .failed, .unavailable].contains($0.status) }.count)")
-                    .font(.callout).foregroundStyle(.secondary)
+                Text("계정 \(states.count) · 사용량 확인됨 \(states.filter { $0.lastSuccess != nil }.count) · 연결 확인 필요 \(states.filter(\.status.needsAttention).count)")
+                    .font(.callout).foregroundStyle(.subdued)
                 HStack {
                     Text("내 계정").font(.title3.bold())
                     Spacer()
-                    Text("계정별 한도 · 합산하지 않음").font(.caption).foregroundStyle(.secondary)
+                    Text("한도가 급한 계정부터 · 합산하지 않음").font(.subheadline).foregroundStyle(.subdued)
                 }
             }
             if states.isEmpty {
                 VStack(spacing: 16) {
                     Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(.indigo)
                     Text("첫 계정을 연결해 보세요").font(.title2.bold())
-                    Text("로그인하면 남은 한도와 리셋 시간을 여기에 모아 보여 드립니다.\n동의하기 전에는 계정이나 로컬 기록을 읽지 않습니다.").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text("로그인하면 남은 한도와 리셋 시간을 여기에 모아 보여 드립니다.\n동의하기 전에는 계정이나 로컬 기록을 읽지 않습니다.").font(.callout).foregroundStyle(.subdued).multilineTextAlignment(.center)
                     Button("Codex 계정 연결") { model.selected = .codex; model.addAccount() }.buttonStyle(.borderedProminent).tint(.indigo).disabled(model.settingsCorrupt || !model.canChangeAccount)
-                    Text("다른 서비스는 왼쪽 계정 관리에서 선택하세요.").font(.caption).foregroundStyle(.secondary)
+                    Text("다른 서비스는 왼쪽 계정 관리에서 선택하세요.").font(.subheadline).foregroundStyle(.subdued)
                 }.frame(maxWidth: .infinity).padding(.vertical, 56).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 20))
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 245), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
@@ -156,7 +156,7 @@ struct SettingsView: View {
                 }
             }
             if !states.isEmpty {
-                Label("마지막으로 관찰한 값입니다. 리셋 시간이 지나도 사용량을 임의로 초기화하지 않습니다.", systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+                Label("마지막으로 확인한 값입니다. 리셋 시각이 지나도 다시 조회하기 전에는 바꾸지 않습니다.", systemImage: "info.circle").font(.subheadline).foregroundStyle(.subdued)
             }
             UsageOverviewView(overview: model.snapshot.usageOverview,
                               hasLocalSource: model.settings.connections.contains { $0.localConsentedAt != nil && $0.localFolder != nil },
@@ -199,7 +199,7 @@ private struct ConnectionEditor: View {
     @State private var loginExpanded = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack { ProviderMark(provider: id, size: 40); VStack(alignment: .leading, spacing: 4) { Text(model.selectedConnectionID == nil ? String(localized: "새 \(id.title) 계정") : String(localized: "연결 설정")).font(.title2.weight(.semibold)); Text("로그인과 표시 설정을 계정별로 관리합니다.").font(.caption).foregroundStyle(.secondary) }; Spacer(); Link(destination: id.dashboard) { Image(systemName: "arrow.up.right.square").font(.title3) }.help("서비스 열기") }
+            HStack { ProviderMark(provider: id, size: 40); VStack(alignment: .leading, spacing: 4) { Text(model.selectedConnectionID == nil ? String(localized: "새 \(id.title) 계정") : String(localized: "연결 설정")).font(.title2.weight(.semibold)); Text("로그인과 표시 설정을 계정별로 관리합니다.").font(.subheadline).foregroundStyle(.subdued) }; Spacer(); Link(destination: id.dashboard) { Image(systemName: "arrow.up.right.square").font(.title3) }.help("서비스 열기") }
             HStack {
                 Picker("계정", selection: Binding(get: { model.selectedConnectionID ?? model.draft.id }, set: { model.selectAccount($0) })) {
                     ForEach(model.accounts) { account in Text(account.accountName).tag(account.id) }
@@ -217,7 +217,7 @@ private struct ConnectionEditor: View {
                     ? String(localized: "원격 로그인 없이 폴더 선택·읽기 동의 후 저장합니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다.")
                     : String(localized: "새 계정은 로그인과 사용량 확인에 성공한 뒤 저장됩니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다."))
                  : String(localized: "선택한 계정만 갱신·재로그인·삭제합니다. 계정별 한도는 합산하지 않습니다."))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.subheadline).foregroundStyle(.subdued)
             Divider()
             if id.supportsDirectLogin {
                 DisclosureGroup(isExpanded: $loginExpanded) {
@@ -228,16 +228,16 @@ private struct ConnectionEditor: View {
                 } label: { Label(model.connection(id).enabled ? String(localized: "로그인 관리 · 재연결") : String(localized: "로그인하여 연결"), systemImage: "lock.shield").font(.headline) }
                     .id(anchor("login"))
                     .onChange(of: loginExpanded) { if !loginExpanded { model.cancelOAuth() } }
-                Toggle("고급: 기존 CLI / 수동 세션 연결", isOn: $legacyEnabled).font(.caption).disabled(model.busy)
+                Toggle("고급: 기존 CLI / 수동 세션 연결", isOn: $legacyEnabled).font(.subheadline).disabled(model.busy)
             } else {
                 Label("공식 CLI로 연결", systemImage: "terminal").font(.headline)
             }
             if legacyEnabled || !id.supportsDirectLogin {
-            Text(legacyInstructions).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(legacyInstructions).font(.callout).foregroundStyle(.subdued).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             if id.isCLI {
                 if id.supportsDirectLogin {
-                    Text("이미 설치·로그인한 도구의 선택적 읽기 전용 연결입니다. 자체 OAuth의 대체 방법으로 자동 설치하거나 실행하지 않습니다.").font(.caption).foregroundStyle(.secondary)
+                    Text("이미 설치·로그인한 도구의 선택적 읽기 전용 연결입니다. 자체 OAuth의 대체 방법으로 자동 설치하거나 실행하지 않습니다.").font(.subheadline).foregroundStyle(.subdued)
                 }
                 HStack {
                     Button("실행 파일 선택") { if let file = model.chooseFile(directory: false, initialDirectory: executableDirectory) { executable = file } }
@@ -245,7 +245,7 @@ private struct ConnectionEditor: View {
                         .focused($keyboardFocus, equals: .executable)
                         .accessibilityFocused($accessibilityFocus, equals: .executable)
                         .id(anchor("legacy"))
-                    Text(executable?.path ?? String(localized: "선택하지 않음")).font(.caption).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+                    Text(executable?.path ?? String(localized: "선택하지 않음")).font(.subheadline).foregroundStyle(.subdued).lineLimit(2).textSelection(.enabled)
                 }.disabled(model.busy)
                 if id == .codex {
                     HStack {
@@ -253,10 +253,10 @@ private struct ConnectionEditor: View {
                             .accessibilityLabel("별도 Codex 로그인 저장소 선택")
                         if codexHome != nil { Button("기본값") { codexHome = nil } }
                     }.disabled(model.busy)
-                    Text(codexHome?.path ?? String(localized: "기본 Codex 로그인 저장소 사용")).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(codexHome?.path ?? String(localized: "기본 Codex 로그인 저장소 사용")).font(.subheadline).foregroundStyle(.subdued).textSelection(.enabled)
                 }
             } else {
-                Label("세션은 사용량 조회보다 넓은 계정 권한을 가질 수 있습니다. 본인의 세션만 입력하세요. 앱 전용 Keychain에만 저장됩니다.", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
+                Label("세션은 사용량 조회보다 넓은 계정 권한을 가질 수 있습니다. 본인의 세션만 입력하세요. 앱 전용 Keychain에만 저장됩니다.", systemImage: "lock.shield").font(.subheadline).foregroundStyle(.subdued)
                 Group {
                     if reveal { TextField(secretPlaceholder, text: $secret, axis: .vertical).lineLimit(2...7) }
                     else { SecureField(secretPlaceholder, text: $secret) }
@@ -264,10 +264,10 @@ private struct ConnectionEditor: View {
                     .focused($keyboardFocus, equals: .secret)
                     .accessibilityFocused($accessibilityFocus, equals: .secret)
                     .accessibilityLabel(secretPlaceholder).id(anchor("legacy"))
-                Toggle("입력 내용 보기", isOn: $reveal).font(.caption)
+                Toggle("입력 내용 보기", isOn: $reveal).font(.subheadline)
             }
             if id == .claude && !model.organizations.isEmpty { Picker("Claude 조직", selection: $organization) { Text("조직 선택").tag(""); ForEach(model.organizations) { org in Text(org.name).tag(org.id) } } }
-            Toggle(id.unofficial ? String(localized: "비공식 연동의 위험을 이해하고 사용량 읽기에 동의합니다.") : String(localized: "선택한 CLI를 실행하여 사용량을 읽는 데 동의합니다."), isOn: $consent).font(.caption).disabled(model.busy)
+            Toggle(id.unofficial ? String(localized: "비공식 연동의 위험을 이해하고 사용량 읽기에 동의합니다.") : String(localized: "선택한 CLI를 실행하여 사용량을 읽는 데 동의합니다."), isOn: $consent).font(.subheadline).disabled(model.busy)
                 .accessibilityLabel(id.unofficial ? String(localized: "비공식 연동과 사용량 읽기 동의") : String(localized: "선택한 CLI 실행과 사용량 읽기 동의"))
             HStack {
                 Button { Task { if await model.connect(id, rawSecret: secret, executable: executable, organization: organization.isEmpty ? nil : organization, codexHome: codexHome) { secret = "" } } } label: { HStack { if model.busy && model.oauthProgress == nil { ProgressView().controlSize(.small) }; Text(id.isCLI ? String(localized: "기존 CLI 읽기 연결 저장") : String(localized: "수동 세션 연결 테스트 및 저장")) } }.buttonStyle(.borderedProminent).disabled(!consent || model.busy || model.settingsCorrupt || (id.isCLI ? executable == nil : secret.isEmpty))
@@ -284,7 +284,7 @@ private struct ConnectionEditor: View {
                     confirmDisconnect = true
                 }.disabled(model.busy || model.selectedConnectionID == nil || model.settingsCorrupt || model.terminating)
             }
-            if let message = model.message { Text(message).font(.caption).foregroundStyle(.secondary).accessibilityLabel(message) }
+            if let message = model.message { Text(message).font(.subheadline).foregroundStyle(.subdued).accessibilityLabel(message) }
             Divider()
             Toggle("메뉴 막대에 이 계정 고정", isOn: Binding(get: { model.settings.pinnedConnectionID == model.selectedConnectionID && model.selectedConnectionID != nil }, set: { model.settings.pinnedConnectionID = $0 ? model.selectedConnectionID : nil; model.persistPreferences() })).font(.callout).disabled(model.busy || model.selectedConnectionID == nil || model.settingsCorrupt)
             if id == .codex || id == .claude {
@@ -292,20 +292,20 @@ private struct ConnectionEditor: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(id == .codex
                          ? String(localized: "~/.codex 폴더를 선택하세요. sessions와 archived_sessions의 가장 최근 세션 누적 카운터만 표시합니다. 계정/오늘/7일 총량이 아닙니다.")
-                         : String(localized: "~/.claude/projects 폴더를 선택하세요. 이 Mac의 assistant 기록을 오늘/최근 7일로 집계합니다. 삭제·누락된 기록은 알 수 없습니다.")).font(.caption).foregroundStyle(.secondary)
+                         : String(localized: "~/.claude/projects 폴더를 선택하세요. 이 Mac의 assistant 기록을 오늘/최근 7일로 집계합니다. 삭제·누락된 기록은 알 수 없습니다.")).font(.subheadline).foregroundStyle(.subdued)
                     Button("\(id.title) 로그 폴더 선택 및 읽기 동의") { Task { await model.connectLocal(id) } }
                         .disabled(model.settingsCorrupt || model.busy || model.terminating)
                         .focused($keyboardFocus, equals: .native)
                         .accessibilityFocused($accessibilityFocus, equals: .native).id(anchor("native"))
                     Divider()
-                    Text("OMP: ~/.omp/agent/sessions 폴더를 선택하세요. \(id == .codex ? "openai-codex" : "anthropic") 요청만 최근 세션·오늘·최근 7일로 집계합니다. 다른 공급자의 사용량은 섞지 않습니다.").font(.caption).foregroundStyle(.secondary)
+                    Text("OMP: ~/.omp/agent/sessions 폴더를 선택하세요. \(id == .codex ? "openai-codex" : "anthropic") 요청만 최근 세션·오늘·최근 7일로 집계합니다. 다른 공급자의 사용량은 섞지 않습니다.").font(.subheadline).foregroundStyle(.subdued)
                     Button("OMP 세션 폴더 선택 및 읽기 동의") { Task { await model.connectLocal(id, source: .omp) } }
                         .disabled(model.settingsCorrupt || model.busy || model.terminating)
                         .focused($keyboardFocus, equals: .omp)
                         .accessibilityFocused($accessibilityFocus, equals: .omp).id(anchor("omp"))
                     if let folder = model.connection(id).localFolder {
-                        Text("선택한 기록: \(model.connection(id).localSource == .omp ? "OMP" : id.title)").font(.caption.weight(.medium))
-                        Text(folder.path).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text("선택한 기록: \(model.connection(id).localSource == .omp ? "OMP" : id.title)").font(.subheadline.weight(.medium))
+                        Text(folder.path).font(.subheadline).foregroundStyle(.subdued).textSelection(.enabled)
                     }
                     if model.connection(id).localConsentedAt != nil || model.connection(id).localFolder != nil {
                         Button("로컬 기록 연결 해제", role: .destructive) {
@@ -314,7 +314,7 @@ private struct ConnectionEditor: View {
                             confirmLocalDisconnect = true
                         }.disabled(model.busy || model.settingsCorrupt || model.terminating)
                     }
-                    Text("선택하면 기존 로컬 기록 연결을 교체합니다. 이 Mac의 기록이며 로그인한 원격 계정의 총량이 아닙니다. 웹 연결 없이도 사용할 수 있고, 원본 대화·인증정보는 저장하거나 전송하지 않습니다.").font(.caption2).foregroundStyle(.secondary)
+                    Text("선택하면 기존 로컬 기록 연결을 교체합니다. 이 Mac의 기록이며 로그인한 원격 계정의 총량이 아닙니다. 웹 연결 없이도 사용할 수 있고, 원본 대화·인증정보는 저장하거나 전송하지 않습니다.").font(.subheadline).foregroundStyle(.subdued)
                 }.padding(.top, 10)
                 }.font(.callout)
             }
@@ -353,12 +353,12 @@ private struct ConnectionEditor: View {
     private var directLogin: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(id == .perplexity ? String(localized: "AI Limit 전용 웹 로그인") : String(localized: "브라우저에서 계정 연결")).font(.headline)
-            Text("다른 앱의 로그인 파일·Keychain·브라우저 쿠키 저장소를 읽지 않습니다. 새로 승인한 토큰은 AI Limit 전용 Keychain에 저장하며, 실제 사용량 조회에 성공해야 연결을 교체합니다.").font(.caption).foregroundStyle(.secondary)
-            Text("비공식 인증 클라이언트 / 내부 API를 사용합니다. 승인 권한은 사용량 읽기보다 넓을 수 있고, 업체 정책·접근 제한에 따라 중단될 수 있습니다.").font(.caption).foregroundStyle(.secondary)
+            Text("다른 앱의 로그인 파일·Keychain·브라우저 쿠키 저장소를 읽지 않습니다. 새로 승인한 토큰은 AI Limit 전용 Keychain에 저장하며, 실제 사용량 조회에 성공해야 연결을 교체합니다.").font(.subheadline).foregroundStyle(.subdued)
+            Text("비공식 인증 클라이언트 / 내부 API를 사용합니다. 승인 권한은 사용량 읽기보다 넓을 수 있고, 업체 정책·접근 제한에 따라 중단될 수 있습니다.").font(.subheadline).foregroundStyle(.subdued)
             if id == .codex {
-                Text("추가할 OpenAI 계정을 브라우저에서 선택하세요. 기존 계정으로 자동 로그인되면 OpenAI에서 로그아웃한 뒤 다른 계정으로 다시 진행하세요. 이미 저장한 AI Limit 연결은 유지됩니다.").font(.caption).foregroundStyle(.secondary)
+                Text("추가할 OpenAI 계정을 브라우저에서 선택하세요. 기존 계정으로 자동 로그인되면 OpenAI에서 로그아웃한 뒤 다른 계정으로 다시 진행하세요. 이미 저장한 AI Limit 연결은 유지됩니다.").font(.subheadline).foregroundStyle(.subdued)
             }
-            Toggle("위 서비스별 제약과 비공식 연동 위험을 이해하고 로그인·사용량 조회에 동의합니다.", isOn: $oauthConsent).font(.caption).disabled(model.busy)
+            Toggle("위 서비스별 제약과 비공식 연동 위험을 이해하고 로그인·사용량 조회에 동의합니다.", isOn: $oauthConsent).font(.subheadline).disabled(model.busy)
                 .focused($keyboardFocus, equals: .directConsent)
                 .accessibilityFocused($accessibilityFocus, equals: .directConsent)
                 .id(anchor("direct"))
@@ -369,11 +369,11 @@ private struct ConnectionEditor: View {
             if let code = model.oauthUserCode {
                 Text(code).font(.title.monospaced()).textSelection(.enabled).accessibilityLabel(Text("인증 코드 \(code)"))
                 if let url = model.oauthVerificationURL { Link("브라우저에서 코드 입력", destination: url) }
-                Text("이 창에서 요청한 코드만 승인하세요. 로그인 화면에 표시되는 클라이언트 이름은 AI Limit와 다를 수 있습니다.").font(.caption)
+                Text("이 창에서 요청한 코드만 승인하세요. 로그인 화면에 표시되는 클라이언트 이름은 AI Limit와 다를 수 있습니다.").font(.subheadline)
             }
-            if let progress = model.oauthProgress { HStack { ProgressView().controlSize(.small); Text(progress).font(.caption) } }
+            if let progress = model.oauthProgress { HStack { ProgressView().controlSize(.small); Text(progress).font(.subheadline) } }
             if model.connection(id).enabled {
-                Label(model.connection(id).directAuthentication == true ? String(localized: "직접 로그인 연결 사용 중") : String(localized: "기존 연결 유지 중 · 직접 로그인 성공 후 교체됩니다."), systemImage: "link").font(.caption)
+                Label(model.connection(id).directAuthentication == true ? String(localized: "직접 로그인 연결 사용 중") : String(localized: "기존 연결 유지 중 · 직접 로그인 성공 후 교체됩니다."), systemImage: "link").font(.subheadline)
             }
         }.padding(16).background(id.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
     }
@@ -485,9 +485,9 @@ private struct DetailRecoveryView: View {
                 Label(status.label, systemImage: status.symbol).font(.headline)
                 if backoff, let retry = state.retryAfter {
                     Text("다음 조회 가능: \(retry.formatted(date: .abbreviated, time: .standard))")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.subdued)
                 }
-                if let message = state.message { Text(message).font(.callout).foregroundStyle(.secondary) }
+                if let message = state.message { Text(message).font(.callout).foregroundStyle(.subdued) }
                 HStack {
                     switch state.status {
                     case .needsAuthentication:
@@ -561,7 +561,7 @@ private struct LocalSetupSheet: View {
         VStack(alignment: .leading, spacing: 18) {
             Text("로컬 기록 연결").font(.title2.bold())
             Text("서비스와 출처, 대상 계정을 선택하세요. 여기서는 선택만 하며 로그인·폴더 읽기는 시작하지 않습니다.")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(.subdued)
             Picker("서비스", selection: $provider) {
                 Text("서비스 선택").tag(Optional<ProviderID>.none)
                 Text("Codex").tag(Optional(ProviderID.codex))
@@ -571,15 +571,15 @@ private struct LocalSetupSheet: View {
                 Text("서비스 기본 기록").tag(LocalTokenSource.native)
                 Text("OMP 기록").tag(LocalTokenSource.omp)
             }
-            Text(sourceDescription).font(.caption).foregroundStyle(.secondary)
+            Text(sourceDescription).font(.subheadline).foregroundStyle(.subdued)
                 .fixedSize(horizontal: false, vertical: true)
             Picker("대상 계정", selection: $accountID) {
                 Text("새 로컬 전용 계정").tag("")
                 ForEach(accounts) { account in Text(account.accountName).tag(account.id) }
             }.disabled(provider == nil)
             Text("한 계정에는 로컬 출처 하나만 연결합니다. 기존 출처 교체도 다음 화면에서 폴더 선택·읽기 동의를 해야 적용됩니다.")
-                .font(.caption).foregroundStyle(.secondary)
-            if let selectionError { Text(selectionError).font(.caption).foregroundStyle(.orange) }
+                .font(.subheadline).foregroundStyle(.subdued)
+            if let selectionError { Text(selectionError).font(.subheadline).foregroundStyle(.orange) }
             HStack {
                 Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -635,7 +635,7 @@ private struct WidgetHelpSheet: View {
                     Text("공유와 갱신의 제한").font(.headline)
                     Text("개발 빌드에서는 앱과 위젯을 동일한 Apple Team과 App Group으로 올바르게 서명해야 합니다. 위젯은 앱 내부 fallback 파일을 읽지 않습니다. 앱 내부에서만 저장되는 경우 Xcode의 Team·App Group 및 저장 권한을 확인하세요.")
                     Text("앱을 종료하면 백그라운드 수집도 중단됩니다. WidgetKit의 실제 갱신 시점은 시스템 예산에 따르므로 매분·즉시·정확히 15분마다 갱신된다고 보장하지 않습니다. 갱신 요청과 화면 반영은 다릅니다.")
-                }.font(.callout).foregroundStyle(.secondary)
+                }.font(.callout).foregroundStyle(.subdued)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }

@@ -535,7 +535,7 @@
     "%lld%%" : {
       "shouldTranslate" : false
     },
-    "%lld개는 사용기한 정보 미제공" : {
+    "%lld개는 사용기한 정보 없음" : {
       "localizations" : {
         "en" : {
           "variations" : {
@@ -558,7 +558,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld개는 사용기한 정보 미제공"
+            "value" : "%lld개는 사용기한 정보 없음"
           }
         }
       }
@@ -2115,6 +2115,22 @@
         }
       }
     },
+    "계정 %lld · 사용량 확인됨 %lld · 연결 확인 필요 %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld added · %lld checked · %lld need attention"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계정 %lld · 사용량 확인됨 %lld · 연결 확인 필요 %lld"
+          }
+        }
+      }
+    },
     "계정 관리" : {
       "localizations" : {
         "en" : {
@@ -2339,22 +2355,6 @@
         }
       }
     },
-    "계정별 한도 · 합산하지 않음" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Limits are shown per account, not combined"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "계정별 한도 · 합산하지 않음"
-          }
-        }
-      }
-    },
     "계정을 삭제하지 못했습니다. 로그인과 연결은 그대로 유지됩니다. 디스크 공간과 Keychain 권한을 확인하고 다시 시도하세요." : {
       "localizations" : {
         "en" : {
@@ -2505,22 +2505,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "공유와 갱신의 제한"
-          }
-        }
-      }
-    },
-    "관찰 %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "As of %@"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "관찰 %@"
           }
         }
       }
@@ -3193,22 +3177,6 @@
         }
       }
     },
-    "등록 %lld · 관찰값 있음 %lld · 연결 확인 필요 %lld" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld added · %lld with readings · %lld to check"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "등록 %lld · 관찰값 있음 %lld · 연결 확인 필요 %lld"
-          }
-        }
-      }
-    },
     "라이트" : {
       "localizations" : {
         "en" : {
@@ -3865,22 +3833,6 @@
         }
       }
     },
-    "리셋권 정보 미제공" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reset pass information not provided"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "리셋권 정보 미제공"
-          }
-        }
-      }
-    },
     "리셋권 정보 없음" : {
       "localizations" : {
         "en" : {
@@ -3913,18 +3865,18 @@
         }
       }
     },
-    "마지막으로 관찰한 값입니다. 리셋 시간이 지나도 사용량을 임의로 초기화하지 않습니다." : {
+    "마지막으로 확인한 값입니다. 리셋 시각이 지나도 다시 조회하기 전에는 바꾸지 않습니다." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "These are the latest readings. AI Limit doesn’t assume usage has reset when the reset time passes."
+            "value" : "These are the last values checked. They don’t change at the reset time until AI Limit checks again."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "마지막으로 관찰한 값입니다. 리셋 시간이 지나도 사용량을 임의로 초기화하지 않습니다."
+            "value" : "마지막으로 확인한 값입니다. 리셋 시각이 지나도 다시 조회하기 전에는 바꾸지 않습니다."
           }
         }
       }
@@ -4419,18 +4371,18 @@
         }
       }
     },
-    "사용기한 정보 미제공" : {
+    "사용기한 정보 없음" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Expiration information not provided"
+            "value" : "No expiration data"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "사용기한 정보 미제공"
+            "value" : "사용기한 정보 없음"
           }
         }
       }
@@ -4463,22 +4415,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "사용량 대시보드"
-          }
-        }
-      }
-    },
-    "사용량 미제공" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Usage not provided"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "사용량 미제공"
           }
         }
       }
@@ -5219,22 +5155,6 @@
         }
       }
     },
-    "시각 미제공" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Time not provided"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "시각 미제공"
-          }
-        }
-      }
-    },
     "시각 알 수 없음" : {
       "localizations" : {
         "en" : {
@@ -5331,6 +5251,22 @@
         }
       }
     },
+    "아래에 계정이 더 있습니다" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More accounts below"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아래에 계정이 더 있습니다"
+          }
+        }
+      }
+    },
     "아래에서 Claude 조직을 선택하고 다시 연결하세요." : {
       "localizations" : {
         "en" : {
@@ -5343,22 +5279,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "아래에서 Claude 조직을 선택하고 다시 연결하세요."
-          }
-        }
-      }
-    },
-    "아직 관찰 없음" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No readings yet"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "아직 관찰 없음"
           }
         }
       }
@@ -5439,6 +5359,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "앱 설정"
+          }
+        }
+      }
+    },
+    "앱 설정 (⌘,)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App settings (⌘,)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 설정 (⌘,)"
           }
         }
       }
@@ -6715,22 +6651,6 @@
         }
       }
     },
-    "이전 관찰" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Earlier reading"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이전 관찰"
-          }
-        }
-      }
-    },
     "이전 집계" : {
       "localizations" : {
         "en" : {
@@ -7335,6 +7255,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "전체 새로고침"
+          }
+        }
+      }
+    },
+    "전체 새로고침 (⌘R)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh all (⌘R)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전체 새로고침 (⌘R)"
           }
         }
       }
@@ -8155,22 +8091,6 @@
         }
       }
     },
-    "토큰 미제공" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tokens not provided"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "토큰 미제공"
-          }
-        }
-      }
-    },
     "토큰 수 알 수 없음" : {
       "localizations" : {
         "en" : {
@@ -8363,22 +8283,6 @@
         }
       }
     },
-    "한도 미제공" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Limit not provided"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "한도 미제공"
-          }
-        }
-      }
-    },
     "한도 소진" : {
       "localizations" : {
         "en" : {
@@ -8439,6 +8343,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "한도 초과"
+          }
+        }
+      }
+    },
+    "한도가 급한 계정부터 · 합산하지 않음" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lowest limits first · Not combined"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "한도가 급한 계정부터 · 합산하지 않음"
           }
         }
       }

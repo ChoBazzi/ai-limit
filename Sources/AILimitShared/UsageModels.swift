@@ -522,12 +522,6 @@ public enum UsageFormat {
         let date = window.resetPrecision == .approximate ? String(localized: "약 \(formatted)") : formatted
         return window.hasResetElapsed(at: now, calendar: calendar) ? String(localized: "리셋 지남 · \(date)") : String(localized: "\(date) 리셋")
     }
-    public static func menuTitle(_ state: ProviderState, at now: Date) -> String {
-        guard let usage = state.lastSuccess else { return state.displayTitle + " · " + String(localized: "한도 미제공") }
-        let prefix = state.displayTitle + (observationIssue(state, at: now) == nil ? " · " : " · " + String(localized: "이전 관찰") + " · ")
-        guard let window = usage.mostLimited ?? usage.windows.first(where: { !$0.unlimited }) ?? usage.windows.first else { return prefix + String(localized: "한도 미제공") }
-        return prefix + window.title + " " + compactQuota(window) + (quotaWarning(window).map { " · " + $0 } ?? "")
-    }
     public static func localTokens(_ state: ProviderState, at now: Date) -> String {
         guard let summary = state.localTokens.first(where: { $0.scope == "localSession" || $0.scope == "ompSession" }) ?? state.localTokens.first else {
             if state.localMessage != nil { return String(localized: "토큰 기록 · 확인 필요") }

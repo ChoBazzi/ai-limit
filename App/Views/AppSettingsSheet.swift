@@ -13,7 +13,7 @@ struct AppSettingsSheet: View {
                     ForEach(ConnectionSettings.refreshIntervals, id: \.self) { Text("\($0)분").tag($0) }
                 }.font(.headline).pickerStyle(.segmented).onChange(of: model.settings.refreshMinutes) { model.persistPreferences() }
                 Text("저전력 모드에서는 10분 이상 간격으로 조회하고, 오프라인에서는 연결될 때까지 기다립니다.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.subdued)
             }.disabled(model.settingsCorrupt || model.terminating)
             Divider()
             VStack(alignment: .leading, spacing: 10) {
@@ -24,7 +24,7 @@ struct AppSettingsSheet: View {
                     notice(String(localized: "macOS에서 AI Limit 알림이 꺼져 있습니다."), action: String(localized: "알림 설정 열기")) { model.openAlertSettings() }
                 }
                 Text("모든 계정에 적용하며 한 단계마다 한 번만 알립니다. 켤 때 이미 임박·소진한 한도는 알리지 않습니다. 알림에는 계정 이름과 남은 비율이 표시됩니다.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.subdued)
             }.disabled(model.settingsCorrupt || model.terminating || model.updatingAlerts)
             Divider()
             VStack(alignment: .leading, spacing: 10) {
@@ -34,7 +34,7 @@ struct AppSettingsSheet: View {
                     notice(String(localized: "시스템 설정의 로그인 항목에서 AI Limit을 허용해야 실행됩니다."), action: String(localized: "로그인 항목 열기")) { model.openLoginItemSettings() }
                 }
                 Text("현재 위치의 앱을 등록합니다. 앱을 옮기거나 다시 설치했다면 껐다가 다시 켜세요.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.subdued)
             }.disabled(model.terminating)
             Divider()
             VStack(alignment: .leading, spacing: 10) {
@@ -47,7 +47,7 @@ struct AppSettingsSheet: View {
                     Button("진단 기록 내보내기…") { model.exportDiagnostics() }
                 }
                 Text("업데이트는 누를 때만 GitHub에서 확인하며 설치하지 않습니다. 진단 기록에는 앱을 켠 뒤의 요청 주소·상태 코드·응답 항목 이름만 담고, 토큰·계정 이름·사용량 값은 담지 않습니다.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.subdued)
             }.disabled(model.terminating)
             if let message = model.appSettingsMessage {
                 Label(message, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
@@ -65,8 +65,8 @@ struct AppSettingsSheet: View {
         switch model.updateStatus {
         case .idle: EmptyView()
         case .checking: ProgressView().controlSize(.small)
-        case .unpublished: Text("공개된 버전 없음").foregroundStyle(.secondary)
-        case .current: Text("최신 버전").foregroundStyle(.secondary)
+        case .unpublished: Text("공개된 버전 없음").foregroundStyle(.subdued)
+        case .current: Text("최신 버전").foregroundStyle(.subdued)
         case .available(let release): Link("\(release.version) 받기", destination: release.page)
         case .failed: Text("확인 실패").foregroundStyle(.orange)
         }

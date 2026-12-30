@@ -5,6 +5,28 @@ extension ProviderID {
     var accent: Color { let rgb = accentRGB; return Color(red: rgb.red, green: rgb.green, blue: rgb.blue) }
 }
 
+extension QuotaLevel {
+    func color(_ scheme: ColorScheme) -> Color {
+        let rgb = accentRGB(dark: scheme == .dark)
+        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+}
+
+extension ShapeStyle where Self == Color {
+    /// Supporting text that stays readable at small sizes.
+    static var subdued: Color { Color(nsColor: .supportingText) }
+}
+
+private extension NSColor {
+    static let supportingText = NSColor(name: nil) { appearance in
+        NSColor(white: UsageFormat.supportingTextWhite(dark: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua), alpha: 1)
+    }
+}
+
+extension ConnectionStatus {
+    var needsAttention: Bool { [.needsAuthentication, .failed, .unavailable].contains(self) }
+}
+
 struct ProviderMark: View {
     let provider: ProviderID
     var size: CGFloat = 36
@@ -19,47 +41,34 @@ struct ProviderMark: View {
 private func resetReading(_ window: QuotaWindow, at now: Date) -> (primary: String, secondary: String?) {
     let label = UsageFormat.resetLabel(window, at: now)
     if window.resetPrecision == .dateOnly {
-        return (label + (window.hasResetElapsed(at: now) ? " · " + String(localized: "시각 미제공") : ""), nil)
+        return (label + (window.hasResetElapsed(at: now) ? " · " + String(localized: "시각 알 수 없음") : ""), nil)
     }
     guard window.resetsAt != nil else { return (label, nil) }
     if window.resetPrecision == .exact {
         let summary = UsageFormat.resetSummary(window, at: now)
         return (summary, label == summary ? nil : label)
     }
-    return (label + " · " + String(localized: "시각 미제공"), nil)
+    return (label + " · " + String(localized: "시각 알 수 없음"), nil)
 }
 
 private struct AccountObservation: View {
     let state: ProviderState
     let now: Date
-    var compact = false
     @Environment(\.colorScheme) private var colorScheme
-
-    private var statusColor: Color {
-        guard [.needsAuthentication, .failed, .unavailable].contains(state.status) else { return .secondary }
-        let rgb = QuotaLevel.low.accentRGB(dark: colorScheme == .dark)
-        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
-    }
 
     var body: some View {
         let status = UsageFormat.connectionStatusPresentation(state.status)
+        let fullTime = state.lastSuccess.map { String(localized: "\($0.fetchedAt.formatted(date: .abbreviated, time: .shortened)) 확인") }
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Label(status.label, systemImage: status.symbol).foregroundStyle(statusColor)
+            Label(status.label, systemImage: status.symbol)
+                .foregroundStyle(state.status.needsAttention ? QuotaLevel.low.color(colorScheme) : .subdued)
                 .fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: 0)
-            Text(state.lastSuccess.map {
-                let date = $0.fetchedAt.formatted(
-                    date: UsageFormat.observationIssue(state, at: now) == nil ? .omitted : .abbreviated,
-                    time: .shortened)
-                return String(localized: "관찰 \(date)")
-            } ?? String(localized: "아직 관찰 없음"))
-                .monospacedDigit().foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
-        }.font(.system(size: compact ? 9 : 11))
+            Text(state.lastSuccess.map { UsageFormat.checkedTime($0.fetchedAt, at: now) } ?? String(localized: "아직 확인 전"))
+                .monospacedDigit().foregroundStyle(.subdued).lineLimit(1).help(fullTime ?? "")
+        }.font(.subheadline)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(status.label + ", " + (state.lastSuccess.map {
-                String(localized: "관찰 \($0.fetchedAt.formatted(date: .abbreviated, time: .shortened))")
-            } ?? String(localized: "아직 관찰 없음")))
+            .accessibilityLabel(status.label + ", " + (fullTime ?? String(localized: "아직 확인 전")))
     }
 }
 
@@ -72,15 +81,14 @@ private struct QuotaReading: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var historical: Bool { UsageFormat.observationIssue(state, at: now) != nil }
-    private var tint: Color {
-        if historical { return .secondary }
-        let rgb = UsageFormat.level(window).accentRGB(dark: colorScheme == .dark)
-        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
-    }
-    private var detailReading: AttributedString {
-        var reading = AttributedString(UsageFormat.quota(window))
-        if let range = reading.range(of: UsageFormat.compactQuota(window)) {
-            reading[range].font = .caption.weight(.semibold).monospacedDigit()
+    private var tint: Color { historical ? .subdued : UsageFormat.level(window).color(colorScheme) }
+    private var usedUp: Bool { [.exhausted, .exceeded].contains(UsageFormat.level(window)) }
+    /// What is left is the answer people open the app for, so its number is the largest text.
+    private var reading: AttributedString {
+        var reading = AttributedString(UsageFormat.compactQuota(window))
+        reading.font = .system(size: detail ? 13 : 11, weight: .medium)
+        if let number = UsageFormat.remainingText(window), let range = reading.range(of: number) {
+            reading[range].font = .system(size: detail ? 26 : compact ? 18 : 20, weight: .semibold, design: .rounded).monospacedDigit()
         }
         return reading
     }
@@ -91,43 +99,44 @@ private struct QuotaReading: View {
             .compactMap { $0 }.joined(separator: ", ")
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: detail ? 5 : 2) {
-            HStack(spacing: 4) {
-                Text(window.title).font(detail ? .subheadline.weight(.medium) : .caption.weight(.medium)).lineLimit(detail ? nil : 1)
-                if !detail {
-                    Spacer(minLength: 2)
-                    if let warning = UsageFormat.quotaWarning(window) {
-                        Label(warning, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption2.weight(.medium)).foregroundStyle(tint).fixedSize()
-                    }
-                    Text(UsageFormat.compactQuota(window)).font(.caption.weight(.semibold)).monospacedDigit().fixedSize(horizontal: true, vertical: false)
+        VStack(alignment: .leading, spacing: detail ? 5 : 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(window.title).font(.system(size: detail ? 13 : 11, weight: .medium)).lineLimit(detail ? nil : 1).help(window.title)
+                Spacer(minLength: 2)
+                if let warning = UsageFormat.shortWarning(window) {
+                    HStack(spacing: 3) { Image(systemName: warning.symbol); Text(warning.label) }
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(tint).fixedSize()
                 }
+                Text(reading).foregroundStyle(UsageFormat.shortWarning(window) == nil ? (historical ? Color.subdued : .primary) : tint)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            if detail { Text(detailReading).font(.caption.monospacedDigit()) }
             if let remaining = UsageFormat.remainingPercent(window) {
                 GeometryReader { geometry in
-                    Capsule().fill(Color.secondary.opacity(0.12)).overlay(alignment: .leading) {
-                        Capsule().fill(tint).frame(width: geometry.size.width * remaining / 100)
+                    // An empty track would hide the most serious state.
+                    Capsule().fill(usedUp ? tint.opacity(0.35) : Color.secondary.opacity(0.18)).overlay(alignment: .leading) {
+                        Capsule().fill(historical ? Color.secondary : tint).frame(width: geometry.size.width * remaining / 100)
                     }
-                }.frame(height: detail ? 6 : 3).accessibilityHidden(true)
-            }
-            if detail, let warning = UsageFormat.quotaWarning(window) {
-                Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption2.weight(.medium)).foregroundStyle(tint)
+                }.frame(height: detail ? 6 : 4).accessibilityHidden(true)
             }
             let reset = resetReading(window, at: now)
-            Label(detail ? reset.primary : UsageFormat.resetDisplay(window, at: now), systemImage: "arrow.clockwise")
-                .font(.system(size: compact ? 11 : 12, weight: .semibold)).monospacedDigit()
-                .fixedSize(horizontal: false, vertical: true)
-                .help([reset.primary, reset.secondary].compactMap { $0 }.joined(separator: " · "))
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label(detail ? reset.primary : UsageFormat.resetDisplay(window, at: now), systemImage: "arrow.clockwise")
+                    .font(.system(size: detail ? 12 : 11)).monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help([reset.primary, reset.secondary].compactMap { $0 }.joined(separator: " · "))
+                if detail, let more = UsageFormat.quotaDetail(window) {
+                    Spacer(minLength: 8)
+                    Text(more).font(.subheadline).monospacedDigit().multilineTextAlignment(.trailing).foregroundStyle(.subdued)
+                }
+            }
             if detail, let secondary = reset.secondary {
-                Text(secondary).font(.caption).foregroundStyle(.secondary)
+                Text(secondary).font(.subheadline).foregroundStyle(.subdued)
             }
             if !compact, let description = window.resetDescription, !description.isEmpty {
-                Text(description).font(.caption2).foregroundStyle(.secondary)
+                Text(description).font(.subheadline).foregroundStyle(.subdued)
             }
         }
-        .foregroundStyle(historical ? Color.secondary : Color.primary)
+        .foregroundStyle(historical ? Color.subdued : Color.primary)
         .accessibilityElement(children: .ignore).accessibilityLabel(accessibilityReading)
     }
 }
@@ -138,50 +147,54 @@ struct AccountSummary: View {
     var pinned = false
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
-            VStack(alignment: .leading, spacing: compact ? 4 : 8) {
+            VStack(alignment: .leading, spacing: compact ? 6 : 8) {
                 HStack(spacing: 7) {
-                    ProviderMark(provider: state.provider, size: compact ? 24 : 30)
+                    ProviderMark(provider: state.provider, size: compact ? 26 : 30)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(state.accountName).font(compact ? .caption.weight(.semibold) : .headline)
+                        Text(state.accountName).font(compact ? .callout.weight(.semibold) : .headline)
                             .lineLimit(1).truncationMode(.middle).help(state.displayTitle)
-                        Text(state.provider.title + (state.lastSuccess?.plan.map { " · " + $0 } ?? "")).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(state.provider.title + (state.lastSuccess?.plan.map { " · " + $0 } ?? "")).font(.subheadline).foregroundStyle(.subdued).lineLimit(1)
                     }.layoutPriority(1)
                     Spacer(minLength: 2)
-                    if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(state.provider.accent).accessibilityLabel("메뉴 막대 고정") }
-                    Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.tertiary)
+                    if pinned { Image(systemName: "pin.fill").font(.subheadline).foregroundStyle(state.provider.accent).accessibilityLabel("메뉴 막대 고정") }
+                    Image(systemName: "arrow.up.right").font(.subheadline).foregroundStyle(.tertiary)
                 }
-                AccountObservation(state: state, now: timeline.date, compact: compact)
+                AccountObservation(state: state, now: timeline.date)
                 if let usage = state.lastSuccess {
                     let issue = UsageFormat.observationIssue(state, at: timeline.date)
-                    if let issue {
-                        Label(issue, systemImage: "clock.badge.exclamationmark")
-                            .font(.system(size: compact ? 9 : 10, weight: .semibold)).foregroundStyle(.secondary)
+                    if let aging = UsageFormat.agingIssue(state, at: timeline.date) {
+                        Label(aging, systemImage: "clock.badge.exclamationmark")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.subdued)
                     }
                     ForEach(UsageFormat.summaryWindows(usage, maximum: compact ? 2 : usage.windows.count, at: timeline.date)) { window in
                         QuotaReading(window: window, state: state, now: timeline.date, compact: compact)
                     }
                     if compact, usage.windows.count > 2 {
-                        Text("외 \(usage.windows.count - 2)개 한도 · 상세에서 확인").font(.caption2).foregroundStyle(.secondary)
+                        Text("외 \(usage.windows.count - 2)개 한도 · 상세에서 확인").font(.subheadline).foregroundStyle(.subdued)
                     }
                     ForEach(usage.balances.prefix(compact ? 1 : usage.balances.count)) { balance in
-                        HStack { Text(balance.title); Spacer(); Text(UsageFormat.amount(balance.amount, unit: balance.unit)).monospacedDigit() }
-                            .font(.caption).foregroundStyle(issue == nil ? Color.primary : Color.secondary)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(balance.title).font(.subheadline.weight(.medium))
+                            Spacer()
+                            Text(UsageFormat.amount(balance.amount, unit: balance.unit)).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
+                        }.foregroundStyle(issue == nil ? Color.primary : Color.subdued)
                     }
-                    if usage.windows.isEmpty && usage.balances.isEmpty { Text("사용량 미제공").font(.caption).foregroundStyle(.secondary) }
-                } else { Text("사용량 미제공").font(.caption).foregroundStyle(.secondary) }
+                    if usage.windows.isEmpty && usage.balances.isEmpty { Text("사용량 정보 없음").font(.subheadline).foregroundStyle(.subdued) }
+                } else { Text("사용량 정보 없음").font(.subheadline).foregroundStyle(.subdued) }
                 if state.provider == .codex {
                     Label(UsageFormat.resetCreditsSummary(state.lastSuccess), systemImage: "ticket")
-                        .font(.system(size: compact ? 11 : 12, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(UsageFormat.observationIssue(state, at: timeline.date) == nil ? Color.primary : Color.secondary)
+                        .font(.subheadline.weight(.medium)).monospacedDigit()
+                        .foregroundStyle(UsageFormat.observationIssue(state, at: timeline.date) == nil ? Color.primary : Color.subdued)
                 }
                 if !state.localTokens.isEmpty || state.localMessage != nil {
                     Divider()
                     Text(UsageFormat.localTokens(state, at: timeline.date))
-                        .font(.system(size: compact ? 9 : 11)).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.subdued)
                         .fixedSize(horizontal: false, vertical: true)
                         .help("별도로 읽기 동의한 이 Mac의 기록입니다. 현재 원격 계정의 전체 토큰 사용량이 아니며, 토큰을 한도 퍼센트에서 추정하지 않습니다.")
                 }
-                if !compact, let message = state.message { Text(message).font(.caption2).foregroundStyle(.secondary).lineLimit(2) }
+                // The status line already says that the account needs a new sign-in.
+                if !compact, state.status != .needsAuthentication, let message = state.message { Text(message).font(.subheadline).foregroundStyle(.subdued).lineLimit(2) }
             }
         }
     }
@@ -203,9 +216,18 @@ struct DashboardAccountCard: View {
     }
 }
 
-struct UsageCard: View {
+struct MenuAccountCard: View {
     let state: ProviderState
-    var compact = false
+    var body: some View {
+        AccountSummary(state: state, compact: true).padding(10)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(state.provider.accent.opacity(0.18), lineWidth: 1))
+    }
+}
+
+struct UsageCard<Actions: View>: View {
+    let state: ProviderState
+    @ViewBuilder let actions: Actions
     private var sourceLabel: String {
         guard let source = state.lastSuccess?.source else {
             return state.localTokens.isEmpty ? String(localized: "구독 한도 미연결") : String(localized: "로컬 기록")
@@ -218,11 +240,6 @@ struct UsageCard: View {
         }
     }
     var body: some View {
-        if compact {
-            AccountSummary(state: state, compact: true).padding(10)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(state.provider.accent.opacity(0.18), lineWidth: 1))
-        } else {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
@@ -230,43 +247,44 @@ struct UsageCard: View {
                 Text(state.displayTitle).font(.system(.title2, design: .rounded, weight: .semibold))
                 Spacer()
                 if state.status == .loading { ProgressView().controlSize(.small) }
-                Text(sourceLabel).font(.caption2.weight(.medium)).padding(.horizontal, 7).padding(.vertical, 4).background(.quaternary, in: Capsule())
+                Text(sourceLabel).font(.subheadline.weight(.medium)).padding(.horizontal, 7).padding(.vertical, 4).background(.quaternary, in: Capsule())
             }
             AccountObservation(state: state, now: timeline.date)
-            if let plan = state.lastSuccess?.plan { Text(plan).font(.caption).foregroundStyle(.secondary) }
-            if let message = state.message { Text(message).font(.caption).foregroundStyle(.secondary) }
+            if let plan = state.lastSuccess?.plan { Text(plan).font(.subheadline).foregroundStyle(.subdued) }
+            if let message = state.message { Text(message).font(.callout).fixedSize(horizontal: false, vertical: true) }
+            actions
             if let usage = state.lastSuccess {
-                if usage.source == .publicCLI { Text("선택한 CLI 로그인 계정").font(.caption2).foregroundStyle(.secondary) }
+                if usage.source == .publicCLI { Text("선택한 CLI 로그인 계정").font(.subheadline).foregroundStyle(.subdued) }
                 let issue = UsageFormat.observationIssue(state, at: timeline.date)
-                if let issue {
-                    Label(issue, systemImage: "clock.badge.exclamationmark").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                if let aging = UsageFormat.agingIssue(state, at: timeline.date) {
+                    Label(aging, systemImage: "clock.badge.exclamationmark").font(.subheadline.weight(.semibold)).foregroundStyle(.subdued)
                 }
                 ForEach(usage.windows) { window in
                     QuotaReading(window: window, state: state, now: timeline.date, detail: true)
                 }
                 if state.provider == .codex {
                     ResetCreditsDetail(credits: usage.resetCredits, now: timeline.date)
-                        .foregroundStyle(issue == nil ? Color.primary : Color.secondary)
+                        .foregroundStyle(issue == nil ? Color.primary : Color.subdued)
                 }
                 ForEach(usage.balances) { balance in
                     VStack(alignment: .leading, spacing: 3) {
                         HStack { Text(balance.title); Spacer(); Text(UsageFormat.amount(balance.amount, unit: balance.unit)).monospacedDigit() }
-                        if let expiration = balance.expiresAt { Text("갱신/만료 \(expiration.formatted(date: .abbreviated, time: .shortened))").foregroundStyle(.secondary) }
-                    }.font(.caption).foregroundStyle(issue == nil ? Color.primary : Color.secondary)
+                        if let expiration = balance.expiresAt { Text("갱신/만료 \(expiration.formatted(date: .abbreviated, time: .shortened))").foregroundStyle(.subdued) }
+                    }.font(.subheadline).foregroundStyle(issue == nil ? Color.primary : Color.subdued)
                 }
-                if usage.windows.isEmpty && usage.balances.isEmpty { Text("사용량 미제공").font(.caption).foregroundStyle(.secondary) }
+                if usage.windows.isEmpty && usage.balances.isEmpty { Text("사용량 정보 없음").font(.subheadline).foregroundStyle(.subdued) }
             }
             if !state.localTokens.isEmpty || state.localMessage != nil {
                 Divider()
-                Text("로컬 기록").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("로컬 기록").font(.subheadline.weight(.semibold)).foregroundStyle(.subdued)
                 Text(UsageFormat.localTokens(state, at: timeline.date)).font(.subheadline.weight(.medium))
                 Text("이 Mac에 남아 있는 기록이며 원격 계정 전체 사용량이 아닙니다. 일부 기록이나 출력 토큰이 누락될 수 있습니다.")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.subdued)
                 DisclosureGroup("이 Mac의 로컬 토큰") {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(Array(state.localTokens.enumerated()), id: \.offset) { _, summary in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(summary.note ?? summary.scope).font(.caption)
+                                Text(summary.note ?? summary.scope).font(.subheadline)
                                 let counters = summary.counters
                                 let readings = [
                                     (String(localized: "입력"), counters.input),
@@ -276,18 +294,17 @@ struct UsageCard: View {
                                     (String(localized: "추론"), counters.reasoning),
                                     (String(localized: "총 토큰"), counters.total)
                                 ]
-                                ForEach(Array(readings.enumerated()), id: \.offset) { _, item in if let value = item.1 { HStack { Text(item.0); Spacer(); Text(value.formatted()).monospacedDigit() }.font(.caption2) } }
-                                Text(String(localized: "관찰 \(summary.observedAt.formatted())")
+                                ForEach(Array(readings.enumerated()), id: \.offset) { _, item in if let value = item.1 { HStack { Text(item.0); Spacer(); Text(value.formatted()).monospacedDigit() }.font(.subheadline) } }
+                                Text(String(localized: "\(summary.observedAt.formatted()) 확인")
                                     + (timeline.date.timeIntervalSince(summary.observedAt) >= 900 ? " · " + String(localized: "오래된 기록") : "")
-                                    + (summary.isPartial ? " · " + String(localized: "일부 기록") : "")).font(.caption2).foregroundStyle(.secondary)
+                                    + (summary.isPartial ? " · " + String(localized: "일부 기록") : "")).font(.subheadline).foregroundStyle(.subdued)
                             }
                         }
-                        if let message = state.localMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
+                        if let message = state.localMessage { Text(message).font(.subheadline).foregroundStyle(.subdued) }
                     }.padding(.top, 8)
-                }.font(.caption)
+                }.font(.subheadline)
             }
         }.padding(24).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(state.provider.accent.opacity(0.18), lineWidth: 1))
-        }
         }
     }
 }
@@ -306,22 +323,22 @@ private struct ResetCreditsDetail: View {
                         VStack(alignment: .leading, spacing: 2) {
                             if let expiration = details[index].expiresAt {
                                 Text("리셋권 \(String(index + 1)) · 사용기한 \(expiration.formatted(date: .abbreviated, time: .shortened))")
-                                if expiration <= now { Text("사용기한 지남 · 갱신 필요").foregroundStyle(.secondary) }
+                                if expiration <= now { Text("사용기한 지남 · 갱신 필요").foregroundStyle(.subdued) }
                             } else {
                                 Text("리셋권 \(index + 1) · 사용기한 없음")
                             }
-                        }.font(.caption).fixedSize(horizontal: false, vertical: true)
+                        }.font(.subheadline).fixedSize(horizontal: false, vertical: true)
                     }
                     let missing = credits.availableCount - Int64(details.count)
-                    if missing > 0 { Text("\(missing)개는 사용기한 정보 미제공").font(.caption).foregroundStyle(.secondary) }
+                    if missing > 0 { Text("\(missing)개는 사용기한 정보 없음").font(.subheadline).foregroundStyle(.subdued) }
                 } else if credits.availableCount > 0 {
-                    Text("사용기한 정보 미제공").font(.caption).foregroundStyle(.secondary)
+                    Text("사용기한 정보 없음").font(.subheadline).foregroundStyle(.subdued)
                 }
             } else {
-                Text("리셋권 정보 미제공").font(.caption).foregroundStyle(.secondary)
+                Text("리셋권 정보 없음").font(.subheadline).foregroundStyle(.subdued)
             }
             Text("한도 리셋 시각·크레딧 잔액과 별개이며, 이 앱에서는 리셋권을 사용하지 않습니다.")
-                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.subheadline).foregroundStyle(.subdued).fixedSize(horizontal: false, vertical: true)
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
     }
@@ -347,20 +364,20 @@ struct UsageOverviewView: View {
                 HStack(spacing: 5) {
                     if hasLocalSource {
                         Text("이 Mac 기록 · API 환산액(USD) · 실제 청구액 아님")
-                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                            .font(.system(size: 11)).foregroundStyle(.subdued)
                         if let overview, timeline.date.timeIntervalSince(overview.generatedAt) >= 900 {
-                            Text("이전 집계").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                            Text("이전 집계").font(.system(size: 11, weight: .semibold)).foregroundStyle(.subdued)
                         }
                     } else {
                         Label("선택 기능 · 이 Mac의 로컬 토큰 기록", systemImage: "doc.text")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.subheadline).foregroundStyle(.subdued)
                     }
                     Spacer(minLength: 4)
                     if !hasLocalSource {
-                        Button("로컬 기록 연결", action: openConnections).font(.caption).buttonStyle(.plain)
+                        Button("로컬 기록 연결", action: openConnections).font(.subheadline).buttonStyle(.plain)
                     }
                     Button { showingBasis = true } label: {
-                        Label("집계 기준", systemImage: "info.circle").font(.system(size: 10))
+                        Label("집계 기준", systemImage: "info.circle").font(.system(size: 11))
                     }.buttonStyle(.plain).popover(isPresented: $showingBasis, arrowEdge: .bottom) {
                         basis(at: timeline.date)
                     }
@@ -377,22 +394,22 @@ struct UsageOverviewView: View {
         if let tokens = totals?.tokens {
             tokenText = String(localized: "\(tokens.formatted(.number.notation(.compactName).precision(.fractionLength(0...2)))) 토큰")
         } else {
-            tokenText = !hasLocalSource ? String(localized: "연결 필요") : totals == nil ? String(localized: "집계 대기") : totals?.recordCount == 0 ? String(localized: "기록 없음") : String(localized: "토큰 미제공")
+            tokenText = !hasLocalSource ? String(localized: "연결 필요") : totals == nil ? String(localized: "집계 대기") : totals?.recordCount == 0 ? String(localized: "기록 없음") : String(localized: "토큰 수 없음")
         }
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(period.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(period.title).font(.subheadline.weight(.semibold)).foregroundStyle(.subdued)
                 Spacer()
                 if partial || costPartial {
                     Text(partial ? String(localized: "일부 기록") : String(localized: "금액 일부"))
-                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.subdued)
                 }
             }
             HStack(alignment: .firstTextBaseline) {
-                Text(tokenText).font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit()
+                Text(tokenText).font(.system(size: compact ? 14 : 17, weight: .semibold, design: .rounded)).monospacedDigit()
                     .lineLimit(1).layoutPriority(1)
                 Spacer(minLength: 6)
-                Text(costText(totals?.estimatedUSD)).font(.system(size: 16, weight: .semibold)).monospacedDigit()
+                Text(costText(totals?.estimatedUSD)).font(.system(size: compact ? 13 : 15, weight: .medium)).monospacedDigit()
                     .foregroundStyle(.indigo).lineLimit(1).layoutPriority(1)
             }
         }.padding(.horizontal, compact ? 8 : 12).padding(.vertical, compact ? 5 : 9).frame(maxWidth: .infinity, alignment: .leading)
@@ -432,7 +449,7 @@ struct UsageOverviewView: View {
                     showingBasis = false
                     openConnections()
                 }
-            }.font(.caption).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            }.font(.subheadline).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(16)
         }.frame(width: 390, height: 340)
     }
 }

@@ -181,11 +181,7 @@ final class AppModel: ObservableObject {
         case nil: hasSharingLocation ? String(localized: "공유 경로 접근 가능 · 저장 결과 미확인") : String(localized: "위젯 공유 설정 필요 · 저장 결과 미확인")
         }
     }
-    func menuTitle(at now: Date) -> String {
-        guard let pin = settings.pinnedConnectionID, let connection = settings.connections.first(where: { $0.id == pin }) else { return "AI" }
-        guard let state = snapshot.providers.first(where: { $0.connectionID == pin }) else { return connection.provider.title + " · " + connection.accountName + " · " + String(localized: "한도 미제공") }
-        return UsageFormat.menuTitle(state, at: now)
-    }
+    var menuReading: MenuBarReading { UsageFormat.menuBarReading(snapshot.providers, pinnedID: settings.pinnedConnectionID, at: menuDate) }
     var accounts: [Connection] { settings.connections.filter { $0.provider == selected } }
     var canChangeAccount: Bool { !terminating && (!busy || canCancelOAuth) }
     func connection(_ provider: ProviderID) -> Connection {

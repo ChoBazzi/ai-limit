@@ -56,12 +56,12 @@ struct UsageTrendView: View {
             } else {
                 Text("이 기간의 기록이 아직 부족합니다. 사용량을 두 번 이상 기록하면 추이를 볼 수 있습니다.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.subdued)
                     .accessibilityValue(Text(verbatim: series.map { "\($0.title): \(summary($0))" }.joined(separator: ". ")))
             }
             Text("이 Mac에서 앱이 실행되는 동안 확인한 값입니다.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.subheadline)
+                .foregroundStyle(.subdued)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -119,7 +119,7 @@ struct UsageTrendView: View {
                     }
                     .stroke(limit.color, style: limit.stroke)
                     .frame(width: 26, height: 8)
-                    Text(limit.title).font(.caption)
+                    Text(limit.title).font(.subheadline)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(limit.title))
