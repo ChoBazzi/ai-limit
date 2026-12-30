@@ -145,18 +145,18 @@
         }
       }
     },
-    "%@ 리셋 · 시각 미제공" : {
+    "%@ 리셋 · 시각 알 수 없음" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Resets %@ · Time not provided"
+            "value" : "Resets %@ · Time unknown"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 리셋 · 시각 미제공"
+            "value" : "%@ 리셋 · 시각 알 수 없음"
           }
         }
       }
@@ -269,6 +269,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 토큰"
+          }
+        }
+      }
+    },
+    "%@ 확인" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As of %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 확인"
           }
         }
       }
@@ -2594,7 +2610,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Subscription limits not connected"
+            "value" : "Limits not connected"
           }
         },
         "ko" : {
@@ -2969,18 +2985,18 @@
         }
       }
     },
-    "남은 비율 미제공" : {
+    "남은 비율 알 수 없음" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Percentage left not provided"
+            "value" : "Percentage left unknown"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "남은 비율 미제공"
+            "value" : "남은 비율 알 수 없음"
           }
         }
       }
@@ -3705,34 +3721,34 @@
         }
       }
     },
-    "리셋 날짜 확인 필요 · 시각 미제공" : {
+    "리셋 날짜 확인 필요 · 시각 알 수 없음" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Check reset date · Time not provided"
+            "value" : "Check reset date · Time unknown"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "리셋 날짜 확인 필요 · 시각 미제공"
+            "value" : "리셋 날짜 확인 필요 · 시각 알 수 없음"
           }
         }
       }
     },
-    "리셋 정보 미제공" : {
+    "리셋 시각 알 수 없음" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reset information not provided"
+            "value" : "Reset time unknown"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "리셋 정보 미제공"
+            "value" : "리셋 시각 알 수 없음"
           }
         }
       }
@@ -3877,6 +3893,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "리셋권 정보 미제공"
+          }
+        }
+      }
+    },
+    "리셋권 정보 없음" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No reset pass data"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "리셋권 정보 없음"
           }
         }
       }
@@ -4463,6 +4495,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "사용량 미제공"
+          }
+        }
+      }
+    },
+    "사용량 정보 없음" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No usage data"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용량 정보 없음"
           }
         }
       }
@@ -5491,18 +5539,18 @@
         }
       }
     },
-    "약 %@ 리셋 · 시각 미제공" : {
+    "약 %@ 리셋 · 시각 알 수 없음" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Resets around %@ · Time not provided"
+            "value" : "Resets around %@ · Time unknown"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "약 %@ 리셋 · 시각 미제공"
+            "value" : "약 %@ 리셋 · 시각 알 수 없음"
           }
         }
       }
@@ -6619,6 +6667,22 @@
         }
       }
     },
+    "이전 값 · 갱신 필요" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Earlier value · Refresh needed"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 값 · 갱신 필요"
+          }
+        }
+      }
+    },
     "이전 관찰" : {
       "localizations" : {
         "en" : {
@@ -6631,22 +6695,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "이전 관찰"
-          }
-        }
-      }
-    },
-    "이전 관찰 · 갱신 필요" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Earlier reading · Refresh required"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이전 관찰 · 갱신 필요"
           }
         }
       }
@@ -7376,7 +7424,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usage unavailable"
+            "value" : "Unavailable"
           }
         },
         "ko" : {
@@ -7408,7 +7456,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Could not retrieve usage"
+            "value" : "Check failed"
           }
         },
         "ko" : {
@@ -7424,7 +7472,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Could not retrieve usage · Last known values"
+            "value" : "Check failed · Last known values"
           }
         },
         "ko" : {
@@ -7616,7 +7664,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "How totals are calculated"
+            "value" : "About totals"
           }
         },
         "ko" : {
@@ -8091,18 +8139,18 @@
         }
       }
     },
-    "토큰 수 미제공" : {
+    "토큰 수 알 수 없음" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Token count not provided"
+            "value" : "Token count unknown"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "토큰 수 미제공"
+            "value" : "토큰 수 알 수 없음"
           }
         }
       }

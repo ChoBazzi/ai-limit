@@ -157,7 +157,7 @@ struct AccountSummary: View {
                         Label(issue, systemImage: "clock.badge.exclamationmark")
                             .font(.system(size: compact ? 9 : 10, weight: .semibold)).foregroundStyle(.secondary)
                     }
-                    ForEach(UsageFormat.summaryWindows(usage, maximum: compact ? 2 : usage.windows.count)) { window in
+                    ForEach(UsageFormat.summaryWindows(usage, maximum: compact ? 2 : usage.windows.count, at: timeline.date)) { window in
                         QuotaReading(window: window, state: state, now: timeline.date, compact: compact)
                     }
                     if compact, usage.windows.count > 2 {

@@ -80,10 +80,10 @@ final class RemainingQuotaTests: XCTestCase {
         let windows = [QuotaWindow(id: "five", title: "5시간 한도", usedPercent: 20), QuotaWindow(id: "week", title: "주간 한도", usedPercent: 30), QuotaWindow(id: "model", title: "모델 한도", usedPercent: 95), QuotaWindow(id: "unlimited", title: "무제한", usedPercent: 200, unlimited: true)]
         let usage = UsageSnapshot(provider: .codex, windows: windows, source: .publicCLI, fetchedAt: now)
         XCTAssertEqual(usage.mostLimited?.id, "model")
-        XCTAssertEqual(UsageFormat.summaryWindows(usage, maximum: 2).map(\.id), ["five", "model"])
-        XCTAssertEqual(UsageFormat.summaryWindows(usage, maximum: 1).map(\.id), ["model"])
-        XCTAssertEqual(UsageFormat.summaryWindows(usage, maximum: 0).map(\.id), [])
-        XCTAssertEqual(UsageFormat.summaryWindows(usage, maximum: 4).map(\.id), windows.map(\.id))
+        XCTAssertEqual(UsageFormat.summaryWindows(usage, maximum: 2, at: Date()).map(\.id), ["five", "model"])
+        XCTAssertEqual(UsageFormat.summaryWindows(usage, maximum: 1, at: Date()).map(\.id), ["model"])
+        XCTAssertEqual(UsageFormat.summaryWindows(usage, maximum: 0, at: Date()).map(\.id), [])
+        XCTAssertEqual(UsageFormat.summaryWindows(usage, maximum: 4, at: Date()).map(\.id), windows.map(\.id))
         XCTAssertEqual(usage.windows.map(\.id), windows.map(\.id))
     }
 

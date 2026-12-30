@@ -448,7 +448,7 @@ public actor UsageCoordinator {
             catch { result = .failure(error) }
             await slots.release()
             let value = try result.get()
-            state.lastSuccess = value; state.status = .ready; state.message = value.windows.isEmpty && value.balances.isEmpty ? String(localized: "사용량 미제공") : nil; state.retryAfter = nil
+            state.lastSuccess = value; state.status = .ready; state.message = value.windows.isEmpty && value.balances.isEmpty ? String(localized: "사용량 정보 없음") : nil; state.retryAfter = nil
             if secrets.hasUnsaved(id) { state.message = String(localized: "새 로그인 정보를 Keychain에 저장하지 못했습니다. 앱을 종료하면 다시 로그인해야 할 수 있으니 Keychain 접근을 허용하세요.") }
             if isCurrent(id, generation) { backoffs.removeValue(forKey: id) }
         } catch {

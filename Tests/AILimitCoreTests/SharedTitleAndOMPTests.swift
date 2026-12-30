@@ -66,7 +66,7 @@ final class SharedTitleAndOMPTests: XCTestCase {
         let end = calendar.date(byAdding: .day, value: 1, to: start)!
         var summary = TokenSummary(scope: "ompHistory", counters: TokenCounters(), observedAt: now, periodStart: start, periodEnd: end)
         var state = ProviderState(provider: .claude, localTokens: [summary])
-        XCTAssertEqual(UsageFormat.localTokens(state, at: now), "이 Mac OMP 오늘 · 토큰 수 미제공")
+        XCTAssertEqual(UsageFormat.localTokens(state, at: now), "이 Mac OMP 오늘 · 토큰 수 알 수 없음")
         summary.counters = TokenCounters(total: 0)
         state.localTokens = [summary]
         XCTAssertEqual(UsageFormat.localTokens(state, at: now), "이 Mac OMP 오늘 · 0 토큰")

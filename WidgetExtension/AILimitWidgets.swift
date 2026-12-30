@@ -48,7 +48,7 @@ struct UsageWidgetView: View {
         let usage = state.lastSuccess
         let issue = UsageFormat.observationIssue(state, at: entry.date)
         let historical = issue != nil
-        let windows = usage.map { UsageFormat.summaryWindows($0, maximum: 2) } ?? []
+        let windows = usage.map { UsageFormat.summaryWindows($0, maximum: 2, at: entry.date) } ?? []
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 3) {
                 Image(systemName: state.provider.symbolName).foregroundStyle(accent).accessibilityHidden(true)

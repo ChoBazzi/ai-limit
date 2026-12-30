@@ -31,7 +31,7 @@ final class CalendarResetTests: XCTestCase {
             XCTAssertEqual(window.resetDate?.rawValue, "2026-10-22")
             XCTAssertNil(window.resetsAt)
             XCTAssertEqual(restored.mostLimited?.remainingPercent, 75)
-            XCTAssertEqual(UsageFormat.summaryWindows(restored, maximum: 1).first?.id, window.id)
+            XCTAssertEqual(UsageFormat.summaryWindows(restored, maximum: 1, at: instant("2026-10-22T12:00:00Z")).first?.id, window.id)
             for zone in ["America/Los_Angeles", "Asia/Seoul", "America/Los_Angeles"] {
                 let local = calendar(zone)
                 let now = instant("2026-10-22T12:00:00Z")
