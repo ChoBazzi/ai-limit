@@ -396,6 +396,17 @@ struct UsageOverviewView: View {
         } else {
             tokenText = !hasLocalSource ? String(localized: "연결 필요") : totals == nil ? String(localized: "집계 대기") : totals?.recordCount == 0 ? String(localized: "기록 없음") : String(localized: "토큰 수 없음")
         }
+        let cost: String = costText(totals?.estimatedUSD)
+        // Built step by step: older compilers time out on one long concatenation.
+        var spoken: [String] = [period.title]
+        spoken.append(totals?.tokens.map { String(localized: "\($0.formatted()) 토큰") } ?? tokenText)
+        spoken.append(String(localized: "API 환산액 \(cost)"))
+        if partial { spoken.append(String(localized: "일부 기록")) }
+        if costPartial { spoken.append(String(localized: "일부 요청 금액 미산정")) }
+        let tokenSize: CGFloat = compact ? 14 : 17
+        let costSize: CGFloat = compact ? 13 : 15
+        let horizontal: CGFloat = compact ? 8 : 12
+        let vertical: CGFloat = compact ? 5 : 9
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(period.title).font(.subheadline.weight(.semibold)).foregroundStyle(.subdued)
@@ -406,19 +417,16 @@ struct UsageOverviewView: View {
                 }
             }
             HStack(alignment: .firstTextBaseline) {
-                Text(tokenText).font(.system(size: compact ? 14 : 17, weight: .semibold, design: .rounded)).monospacedDigit()
+                Text(tokenText).font(.system(size: tokenSize, weight: .semibold, design: .rounded)).monospacedDigit()
                     .lineLimit(1).layoutPriority(1)
                 Spacer(minLength: 6)
-                Text(costText(totals?.estimatedUSD)).font(.system(size: compact ? 13 : 15, weight: .medium)).monospacedDigit()
+                Text(cost).font(.system(size: costSize, weight: .medium)).monospacedDigit()
                     .foregroundStyle(.indigo).lineLimit(1).layoutPriority(1)
             }
-        }.padding(.horizontal, compact ? 8 : 12).padding(.vertical, compact ? 5 : 9).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.horizontal, horizontal).padding(.vertical, vertical).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(period.title + ", " + (totals?.tokens.map { String(localized: "\($0.formatted()) 토큰") } ?? tokenText)
-                + ", " + String(localized: "API 환산액 \(costText(totals?.estimatedUSD))")
-                + (partial ? ", " + String(localized: "일부 기록") : "")
-                + (costPartial ? ", " + String(localized: "일부 요청 금액 미산정") : ""))
+            .accessibilityLabel(spoken.joined(separator: ", "))
     }
 
     private func costText(_ amount: Decimal?) -> String {
