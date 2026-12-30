@@ -9,6 +9,21 @@ enum EditorSection: Equatable {
     case local(LocalTokenSource)
 }
 
+/// The outcome of an action, shown next to the control that started it.
+struct SectionNotice: Equatable {
+    enum Section { case login, manual, local }
+    enum Kind { case success, failure, info }
+    let section: Section
+    let kind: Kind
+    let text: String
+}
+
+enum Destination: Equatable {
+    case provider(ProviderID)
+    case account(String)
+    case newAccount(ProviderID)
+}
+
 struct EditorReveal: Identifiable, Equatable {
     let id = UUID()
     let connectionID: String
@@ -32,7 +47,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var selectedConnectionID: String?
     @Published var accountName = AppModel.defaultAccountName(1)
     @Published private(set) var draft = Connection(provider: .codex, accountName: AppModel.defaultAccountName(1))
-    @Published var message: String?
+    /// Only the latest outcome is shown, here or in `sectionNotice`.
+    @Published var message: String? { didSet { sectionNotice = nil } }
+    @Published private(set) var sectionNotice: SectionNotice?
+    /// Waits for the user to decide about an account name they typed but did not save.
+    @Published var pendingDestination: Destination?
     @Published private(set) var publicationResult: SnapshotPublicationResult?
     @Published var editorReveal: EditorReveal?
     @Published var showingLocalSetup = false
@@ -205,6 +224,39 @@ final class AppModel: ObservableObject {
         selectedConnectionID = accounts.first?.id
         accountName = connection(selected).accountName
     }
+    /// Opens an account screen, asking first when that would drop an unsaved name.
+    func navigate(to destination: Destination) {
+        guard canChangeAccount else { return }
+        var target = destination
+        if case .provider(let provider) = destination {
+            let current = selected == provider ? selectedConnectionID : nil
+            if let id = current ?? settings.connections.first(where: { $0.provider == provider })?.id { target = .account(id) }
+        }
+        let staysOnEditor = switch target {
+        case .provider(let provider): provider == selected
+        case .account(let id): id == selectedConnectionID
+        case .newAccount: false
+        }
+        if staysOnEditor { showOverview = false }
+        else if hasUnsavedAccountName { pendingDestination = target }
+        else { open(target) }
+    }
+    func resolveUnsavedName(saving: Bool, thenOpen destination: Destination) async {
+        if saving {
+            if canCancelOAuth { cancelOAuth(); await oauthTask?.value }
+            await renameSelectedAccount()
+            guard !hasUnsavedAccountName else { showOverview = false; return }
+        }
+        guard canChangeAccount else { return }
+        open(destination)
+    }
+    private func open(_ destination: Destination) {
+        switch destination {
+        case .provider(let provider): selected = provider
+        case .account(let id): selectAccount(id)
+        case .newAccount(let provider): selected = provider; addAccount()
+        }
+    }
     func selectAccount(_ accountID: String) {
         guard canChangeAccount, let account = settings.connections.first(where: { $0.id == accountID }) else { return }
         editorReveal = nil; localDraftID = nil
@@ -271,7 +323,8 @@ final class AppModel: ObservableObject {
         do {
             let name = try validatedAccountName()
             guard let id = selectedConnectionID, let index = settings.connections.firstIndex(where: { $0.id == id }) else {
-                draft.accountName = name; accountName = name; return
+                // Nothing is saved until the account connects, so the name still counts as unsaved.
+                accountName = name; message = nil; return
             }
             var updated = settings; updated.connections[index].accountName = name
             try settingsStore.save(updated); settings = updated; accountName = name
@@ -385,7 +438,7 @@ final class AppModel: ObservableObject {
         guard id.supportsDirectLogin, !terminating, !settingsCorrupt, !busy, oauthTask == nil else { return }
         var candidate = connection(id)
         do { candidate.accountName = try validatedAccountName() }
-        catch { message = (error as? UsageError)?.localizedDescription; return }
+        catch { report(.login, .failure, error.localizedDescription); return }
         let generation = UUID()
         oauthGeneration = generation; oauthWindow = NSApp.keyWindow
         busy = true; oauthProgress = String(localized: "\(id.title) 로그인 준비 중…"); message = nil
@@ -436,18 +489,19 @@ final class AppModel: ObservableObject {
                 }
                 try checkOAuth(generation)
                 oauthCommitting = true
+                pendingDestination = nil // The typed name is being saved; there is nothing left to discard.
                 oauthProgress = String(localized: "검증된 연결 저장 중…")
                 try await commit(candidate, secret: encoded, initial: initial)
-                message = String(localized: "연결 완료 · 외부 앱 없이 로그인하고 실제 사용량을 확인했습니다.")
+                report(.login, .success, String(localized: "연결 완료 · 외부 앱 없이 로그인하고 실제 사용량을 확인했습니다."))
             } catch {
                 if !(error is CancellationError) { diagnostics.record("login \(id.rawValue) → \(DiagnosticLog.category(error))") }
                 guard oauthGeneration == generation else { return }
                 if error is CancellationError {
-                    message = String(localized: "로그인을 취소했습니다. 기존 연결은 유지됩니다.")
+                    report(.login, .info, String(localized: "로그인을 취소했습니다. 기존 연결은 유지됩니다."))
                 } else if case UsageError.cancelled = error {
-                    message = String(localized: "로그인을 취소했습니다. 기존 연결은 유지됩니다.")
+                    report(.login, .info, String(localized: "로그인을 취소했습니다. 기존 연결은 유지됩니다."))
                 } else {
-                    message = (error as? UsageError)?.localizedDescription ?? String(localized: "로그인 연결 실패. 기존 연결은 유지됩니다.")
+                    report(.login, .failure, (error as? UsageError)?.localizedDescription ?? String(localized: "로그인 연결 실패. 기존 연결은 유지됩니다."))
                 }
             }
         }
@@ -538,7 +592,11 @@ final class AppModel: ObservableObject {
         guard let oauthTask, !oauthCommitting else { return }
         oauthGeneration = UUID(); oauthTask.cancel(); webLogin.cancel(); oauthUserCode = nil; oauthVerificationURL = nil
         oauthProgress = String(localized: "인증 취소 중…")
-        message = String(localized: "로그인을 취소했습니다. 기존 연결은 유지됩니다. 이미 승인한 권한은 서비스 설정에서 별도로 철회할 수 있습니다.")
+        report(.login, .info, String(localized: "로그인을 취소했습니다. 기존 연결은 유지됩니다. 이미 승인한 권한은 서비스 설정에서 별도로 철회할 수 있습니다."))
+    }
+    private func report(_ section: SectionNotice.Section, _ kind: SectionNotice.Kind, _ text: String) {
+        message = nil
+        sectionNotice = SectionNotice(section: section, kind: kind, text: text)
     }
     var canCancelOAuth: Bool { oauthTask != nil && !oauthCommitting }
     func prepareForTermination() async {
@@ -575,14 +633,14 @@ final class AppModel: ObservableObject {
                 guard !choices.isEmpty else { throw UsageError.configuration(String(localized: "연결 가능한 Claude 조직이 없습니다.")) }
                 organizations = choices
                 if choices.count == 1 { candidate.claudeOrganization = choices[0].id }
-                else if !choices.contains(where: { $0.id == organization }) { message = String(localized: "아래에서 Claude 조직을 선택하고 다시 연결하세요."); return false }
+                else if !choices.contains(where: { $0.id == organization }) { report(.manual, .info, String(localized: "위에서 Claude 조직을 선택하고 다시 연결하세요.")); return false }
             }
             let initial = try await Providers.make(id).fetch(context: FetchContext(connection: candidate, secrets: SuppliedSecret(credential), http: http))
             try await commit(candidate, secret: id.isCLI ? nil : Credentials.sealed(credential, for: id), initial: initial)
-            message = String(localized: "연결 완료 · 실측 사용량을 저장했습니다.")
+            report(.manual, .success, String(localized: "연결 완료 · 실측 사용량을 저장했습니다."))
             return true
         } catch {
-            message = (error as? UsageError)?.localizedDescription ?? String(localized: "연결 또는 저장 실패. 기존 연결은 유지됩니다.")
+            report(.manual, .failure, (error as? UsageError)?.localizedDescription ?? String(localized: "연결 또는 저장 실패. 기존 연결은 유지됩니다."))
             return false
         }
     }
@@ -626,19 +684,19 @@ final class AppModel: ObservableObject {
         updated.connections[index].localSource = nil
         do { try settingsStore.save(updated) }
         catch {
-            message = String(localized: "읽기 동의 철회 저장 실패 · 기존 로컬 연결을 유지합니다.")
+            report(.local, .failure, String(localized: "읽기 동의 철회 저장 실패 · 기존 로컬 연결을 유지합니다."))
             return
         }
         settings = updated
-        message = String(localized: "로컬 읽기 중단 및 표시 정리 중…")
+        report(.local, .info, String(localized: "로컬 읽기 중단 및 표시 정리 중…"))
         let task = Task {
             do {
                 try await coordinator.revokeLocalConsent(accountID)
                 snapshotCleanupPending = false
-                message = String(localized: "이 계정의 로컬 읽기 동의와 표시를 해제했습니다. 원격 연결과 원본 파일은 유지됩니다.")
+                report(.local, .success, String(localized: "이 계정의 로컬 읽기 동의와 표시를 해제했습니다. 원격 연결과 원본 파일은 유지됩니다."))
             } catch {
                 snapshotCleanupPending = true
-                message = String(localized: "로컬 읽기는 해제했지만 위젯 캐시 정리에 실패했습니다. 표시 정리를 다시 시도하세요.")
+                report(.local, .failure, String(localized: "로컬 읽기는 해제했지만 위젯 캐시 정리에 실패했습니다. 표시 정리를 다시 시도하세요."))
             }
             snapshot = await coordinator.current()
         }
@@ -671,9 +729,10 @@ final class AppModel: ObservableObject {
             try settingsStore.save(updated); settings = updated; message = nil
             selectedConnectionID = candidate.id; accountName = candidate.accountName
             let initial = snapshot.providers.first { $0.connectionID == candidate.id }?.lastSuccess
+            report(.local, .success, String(localized: "로컬 기록을 연결했습니다. 집계한 토큰은 위의 사용량 카드에 표시됩니다."))
             await coordinator.replace(candidate, initial: initial)
             await coordinator.startRefresh(only: candidate.id, trigger: .manual)
-        } catch { message = (error as? UsageError)?.localizedDescription ?? String(localized: "로컬 연결 저장 실패") }
+        } catch { report(.local, .failure, (error as? UsageError)?.localizedDescription ?? String(localized: "로컬 연결 저장 실패")) }
     }
     func resetSettings() async {
         guard canResetSettings else { return }
@@ -708,9 +767,13 @@ final class AppModel: ObservableObject {
         if url.host == "account", let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
             let segments = components.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
             guard segments.count == 2, segments[0].isEmpty, let accountID = String(segments[1]).removingPercentEncoding else { return }
-            if settings.connections.contains(where: { $0.id == accountID }) { selectAccount(accountID) }
-            else { addAccount(); message = String(localized: "삭제되었거나 이 Mac에 없는 계정입니다. 위젯 편집에서 계정을 다시 선택하세요.") }
-        } else if url.host == "provider", let provider = ProviderID(rawValue: url.lastPathComponent) { selected = provider }
+            if settings.connections.contains(where: { $0.id == accountID }) { navigate(to: .account(accountID)) }
+            else {
+                // Keep what the user is doing in the open editor.
+                if hasUnsavedAccountName || oauthTask != nil { showOverview = false } else { addAccount() }
+                message = String(localized: "삭제되었거나 이 Mac에 없는 계정입니다. 위젯 편집에서 계정을 다시 선택하세요.")
+            }
+        } else if url.host == "provider", let provider = ProviderID(rawValue: url.lastPathComponent) { navigate(to: .provider(provider)) }
         else if url.host == "settings" { showOverview = true }
     }
 }

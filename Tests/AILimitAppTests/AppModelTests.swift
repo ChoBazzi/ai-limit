@@ -170,6 +170,60 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(contacted, "No request may leave for Google")
     }
 
+    func testLeavingAnAccountAsksAboutAnUnsavedName() async throws {
+        let root = try directory()
+        let model = try model(root, [account(.cursor, "a"), account(.cursor, "b")], secrets: FakeSecrets())
+        model.navigate(to: .account("a")); XCTAssertEqual(model.selectedConnectionID, "a"); XCTAssertFalse(model.showOverview)
+        model.accountName = "typed"
+        model.showOverview = true
+        model.navigate(to: .account("a"))
+        XCTAssertNil(model.pendingDestination); XCTAssertEqual(model.accountName, "typed", "Coming back to the same account keeps the text")
+
+        for destination in [Destination.account("b"), .newAccount(.cursor), .provider(.codex)] {
+            model.navigate(to: destination)
+            XCTAssertEqual(model.pendingDestination, destination); XCTAssertEqual(model.selectedConnectionID, "a"); XCTAssertEqual(model.accountName, "typed")
+            model.pendingDestination = nil
+        }
+        model.accountName = " "
+        await model.resolveUnsavedName(saving: true, thenOpen: .account("b"))
+        XCTAssertEqual(model.selectedConnectionID, "a", "An invalid name is not dropped"); XCTAssertNotNil(model.message)
+
+        model.accountName = "typed"
+        await model.resolveUnsavedName(saving: true, thenOpen: .account("b"))
+        XCTAssertEqual(model.selectedConnectionID, "b"); XCTAssertEqual(try saved(root).map(\.accountName), ["typed", "b"])
+        model.accountName = "dropped"
+        await model.resolveUnsavedName(saving: false, thenOpen: .account("a"))
+        XCTAssertEqual(model.selectedConnectionID, "a"); XCTAssertEqual(try saved(root).map(\.accountName), ["typed", "b"])
+        model.navigate(to: .account("b")); XCTAssertEqual(model.selectedConnectionID, "b")
+        model.navigate(to: .provider(.cursor)); XCTAssertEqual(model.selectedConnectionID, "b", "The provider row keeps the open account")
+
+        model.navigate(to: .newAccount(.codex)); XCTAssertNil(model.selectedConnectionID)
+        model.accountName = " draft "
+        await model.renameSelectedAccount() // Return in the name field: a new account has nowhere to save it yet.
+        XCTAssertEqual(model.accountName, "draft")
+        model.navigate(to: .account("a")); XCTAssertEqual(model.pendingDestination, .account("a"))
+        model.pendingDestination = nil
+        _ = NSApplication.shared // The unhosted test bundle has none until asked.
+        model.handle(try XCTUnwrap(URL(string: "ailimit://account/deleted")))
+        XCTAssertEqual(model.accountName, "draft", "A stale widget link must not drop typed text"); XCTAssertNotNil(model.message)
+        await model.prepareForTermination()
+    }
+
+    func testConnectionResultBelongsToItsSectionUntilTheAccountChanges() async throws {
+        let model = try model(try directory(), [account(.cursor, "a"), account(.cursor, "b")], secrets: FakeSecrets(["a": "session=1"]),
+                              http: FakeHTTP { _ in HTTPResponse(status: 401, body: Data()) })
+        model.navigate(to: .account("a"))
+        _ = await model.connect(.cursor, rawSecret: "session=2", executable: nil, organization: nil, codexHome: nil)
+        XCTAssertEqual(model.sectionNotice?.section, .manual); XCTAssertEqual(model.sectionNotice?.kind, .failure); XCTAssertNil(model.message)
+        model.navigate(to: .account("b")); XCTAssertNil(model.sectionNotice)
+        model.accountName = ""
+        model.startDirectLogin(.cursor)
+        XCTAssertEqual(model.sectionNotice?.section, .login); XCTAssertEqual(model.sectionNotice?.kind, .failure); XCTAssertFalse(model.busy)
+        await model.renameSelectedAccount()
+        XCTAssertNil(model.sectionNotice, "Only the latest outcome is shown"); XCTAssertNotNil(model.message)
+        await model.prepareForTermination()
+    }
+
     func testLowPowerLengthensAndOfflinePausesAutomaticRefresh() async throws {
         XCTAssertEqual(AppModel.refreshMinutes(chosen: 1, lowPower: false), 1)
         XCTAssertEqual(AppModel.refreshMinutes(chosen: 3, lowPower: true), 10)

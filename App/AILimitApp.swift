@@ -100,7 +100,7 @@ struct MenuPanel: View {
                                     let index = row * columns + column
                                     if index < accounts.count {
                                         let state = accounts[index]
-                                        Button { model.selectAccount(state.connectionID); openSettings() } label: {
+                                        Button { model.navigate(to: .account(state.connectionID)); openSettings() } label: {
                                             MenuAccountCard(state: state).frame(width: columns == 1 ? 420 : 356, alignment: .leading)
                                         }.buttonStyle(.plain).accessibilityElement(children: .combine)
                                             .accessibilityHint("이 계정의 사용량 상세와 연결 관리 열기").disabled(!model.canChangeAccount)

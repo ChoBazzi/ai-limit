@@ -2,6 +2,40 @@ import SwiftUI
 import AILimitCore
 import AILimitShared
 
+private struct SidebarRow<Content: View>: View {
+    let isSelected: Bool
+    let tint: Color
+    let action: () -> Void
+    @ViewBuilder let content: Content
+    var body: some View {
+        Button(action: action) { HStack(spacing: 10) { content }.contentShape(Rectangle()) }
+            .buttonStyle(.plain).listRowBackground(isSelected ? tint.opacity(0.12) : Color.clear)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The tightest limit of one account, or a sign that its connection needs attention.
+private struct SidebarReading: View {
+    let state: ProviderState
+    let now: Date
+    @Environment(\.colorScheme) private var colorScheme
+    var body: some View {
+        if state.status.needsAttention {
+            let status = UsageFormat.connectionStatusPresentation(state.status)
+            Image(systemName: status.symbol).foregroundStyle(QuotaLevel.low.color(colorScheme)).help(status.label).accessibilityLabel(status.label)
+        } else if let window = UsageFormat.limitingWindow(state, at: now), let number = UsageFormat.remainingText(window) {
+            let level = UsageFormat.level(window)
+            Text(number).font(.subheadline.weight(level == .normal ? .regular : .semibold)).monospacedDigit()
+                .foregroundStyle(level == .normal || UsageFormat.observationIssue(state, at: now) != nil ? .subdued : level.color(colorScheme))
+                .help(window.title).accessibilityLabel(window.title + " " + UsageFormat.compactQuota(window))
+        } else {
+            // Without a percentage the account would look like a service that was never added.
+            let status = UsageFormat.connectionStatusPresentation(state.status)
+            Image(systemName: status.symbol).foregroundStyle(.subdued).help(status.label).accessibilityLabel(status.label)
+        }
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @State private var confirmReset = false
@@ -27,22 +61,37 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) { Text("AI Limit").font(.title3.bold()); Text("나의 AI 사용량").font(.subheadline).foregroundStyle(.subdued) }
                 }.padding(22)
                 List {
-                    Button { model.showOverview = true } label: {
-                        Label("사용량 대시보드", systemImage: "square.grid.2x2.fill").font(.headline)
-                            .foregroundStyle(model.showOverview ? Color.indigo : Color.primary).padding(.vertical, 8)
-                    }.buttonStyle(.plain).listRowBackground(model.showOverview ? Color.indigo.opacity(0.10) : Color.clear)
+                    SidebarRow(isSelected: model.showOverview, tint: .indigo) { model.showOverview = true } content: {
+                        Image(systemName: "square.grid.2x2.fill").accessibilityHidden(true)
+                        Text("사용량 대시보드").padding(.vertical, 8)
+                        Spacer(minLength: 0)
+                    }.font(.headline).foregroundStyle(model.showOverview ? Color.indigo : Color.primary)
                     Section("계정 관리") {
+                        let states = self.states
                         ForEach(ProviderID.allCases) { provider in
-                            Button { model.selected = provider } label: {
-                                HStack(spacing: 10) {
-                                    ProviderMark(provider: provider, size: 28)
-                                    Text(provider.title).font(.subheadline.weight(.medium))
-                                    Spacer()
-                                    let count = model.settings.connections.reduce(0) { $0 + ($1.provider == provider ? 1 : 0) }
-                                    if count > 0 { Text("\(count)").font(.subheadline.monospacedDigit()).foregroundStyle(.subdued) }
-                                }.padding(.vertical, 4).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                                .listRowBackground(!model.showOverview && model.selected == provider ? provider.accent.opacity(0.12) : Color.clear)
+                            let accounts = states.filter { $0.provider == provider }
+                            let current = !model.showOverview && model.selected == provider
+                            SidebarRow(isSelected: current && (accounts.count < 2 || model.selectedConnectionID == nil), tint: provider.accent) {
+                                model.navigate(to: .provider(provider))
+                            } content: {
+                                ProviderMark(provider: provider, size: 28)
+                                Text(provider.title).font(.callout.weight(.medium)).padding(.vertical, 6)
+                                Spacer(minLength: 4)
+                                if accounts.count == 1 { SidebarReading(state: accounts[0], now: model.menuDate) }
+                                else if accounts.count > 1 { Text("계정 \(accounts.count)개").font(.subheadline).foregroundStyle(.subdued) }
+                            }
+                            if accounts.count > 1 {
+                                ForEach(accounts) { state in
+                                    SidebarRow(isSelected: current && model.selectedConnectionID == state.connectionID, tint: provider.accent) {
+                                        model.navigate(to: .account(state.connectionID))
+                                    } content: {
+                                        Text(state.accountName).font(.callout).lineLimit(1).truncationMode(.middle).help(state.displayTitle)
+                                            .padding(.leading, 38).padding(.vertical, 3)
+                                        Spacer(minLength: 4)
+                                        SidebarReading(state: state, now: model.menuDate)
+                                    }
+                                }
+                            }
                         }
                     }
                     Section("웹 서비스") {
@@ -85,8 +134,7 @@ struct SettingsView: View {
                             Text("계정 관리").font(.subheadline.weight(.semibold)).foregroundStyle(.subdued)
                         }
                         if let state = selectedState {
-                            DetailRecoveryView(state: state)
-                            UsageCard(state: state) { EmptyView() }
+                            UsageCard(state: state) { AccountActions(state: state) }
                             if state.lastSuccess?.windows.isEmpty == false {
                                 UsageTrendView(state: state, history: model.usageHistory).padding(24)
                                     .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
@@ -105,6 +153,16 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $model.showingWidgetHelp) { WidgetHelpSheet() }
         .sheet(isPresented: $model.showingAppSettings) { AppSettingsSheet() }
+        .confirmationDialog("미저장 계정 이름을 어떻게 할까요?", isPresented: Binding(get: { model.pendingDestination != nil }, set: { if !$0 { model.pendingDestination = nil } }),
+                            titleVisibility: .visible, presenting: model.pendingDestination) { destination in
+            if model.selectedConnectionID != nil {
+                Button("저장하고 이동") { Task { await model.resolveUnsavedName(saving: true, thenOpen: destination) } }
+            }
+            Button("변경 버리고 이동", role: .destructive) { Task { await model.resolveUnsavedName(saving: false, thenOpen: destination) } }
+            Button("계속 편집", role: .cancel) { model.showOverview = false }
+        } message: { _ in
+            Text("현재 입력한 계정 이름은 자동 저장하지 않습니다. 계속 편집하면 원래 계정과 입력 내용을 유지합니다.")
+        }
         .confirmationDialog("AI Limit의 모든 연결과 설정을 초기화할까요?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("모든 연결과 설정 초기화", role: .destructive) {
                 guard model.canResetSettings else { return }
@@ -127,7 +185,7 @@ struct SettingsView: View {
                 Button { Task { await model.coordinator.refresh() } } label: { Image(systemName: "arrow.clockwise") }
                     .keyboardShortcut("r").help("전체 새로고침 (⌘R)").accessibilityLabel("전체 새로고침").disabled(model.busy || states.isEmpty)
                 Menu {
-                    ForEach(ProviderID.allCases) { provider in Button(provider.title) { model.selected = provider; model.addAccount() } }
+                    ForEach(ProviderID.allCases) { provider in Button(provider.title) { model.navigate(to: .newAccount(provider)) } }
                 } label: { Label("계정 추가", systemImage: "plus") }.menuStyle(.borderlessButton).fixedSize().padding(.horizontal, 12).padding(.vertical, 7)
                     .background(Color.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 8)).disabled(!model.canChangeAccount || model.settingsCorrupt)
             }
@@ -145,13 +203,13 @@ struct SettingsView: View {
                     Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(.indigo)
                     Text("첫 계정을 연결해 보세요").font(.title2.bold())
                     Text("로그인하면 남은 한도와 리셋 시간을 여기에 모아 보여 드립니다.\n동의하기 전에는 계정이나 로컬 기록을 읽지 않습니다.").font(.callout).foregroundStyle(.subdued).multilineTextAlignment(.center)
-                    Button("Codex 계정 연결") { model.selected = .codex; model.addAccount() }.buttonStyle(.borderedProminent).tint(.indigo).disabled(model.settingsCorrupt || !model.canChangeAccount)
+                    Button("Codex 계정 연결") { model.navigate(to: .newAccount(.codex)) }.buttonStyle(.borderedProminent).tint(.indigo).disabled(model.settingsCorrupt || !model.canChangeAccount)
                     Text("다른 서비스는 왼쪽 계정 관리에서 선택하세요.").font(.subheadline).foregroundStyle(.subdued)
                 }.frame(maxWidth: .infinity).padding(.vertical, 56).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 20))
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 245), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
                     ForEach(states) { state in
-                        DashboardAccountCard(state: state, pinned: model.settings.pinnedConnectionID == state.connectionID) { model.selectAccount(state.connectionID) }.disabled(!model.canChangeAccount)
+                        DashboardAccountCard(state: state, pinned: model.settings.pinnedConnectionID == state.connectionID) { model.navigate(to: .account(state.connectionID)) }.disabled(!model.canChangeAccount)
                     }
                 }
             }
@@ -201,11 +259,11 @@ private struct ConnectionEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack { ProviderMark(provider: id, size: 40); VStack(alignment: .leading, spacing: 4) { Text(model.selectedConnectionID == nil ? String(localized: "새 \(id.title) 계정") : String(localized: "연결 설정")).font(.title2.weight(.semibold)); Text("로그인과 표시 설정을 계정별로 관리합니다.").font(.subheadline).foregroundStyle(.subdued) }; Spacer(); Link(destination: id.dashboard) { Image(systemName: "arrow.up.right.square").font(.title3) }.help("서비스 열기") }
             HStack {
-                Picker("계정", selection: Binding(get: { model.selectedConnectionID ?? model.draft.id }, set: { model.selectAccount($0) })) {
+                Picker("계정", selection: Binding(get: { model.selectedConnectionID ?? model.draft.id }, set: { model.navigate(to: .account($0)) })) {
                     ForEach(model.accounts) { account in Text(account.accountName).tag(account.id) }
                     if model.selectedConnectionID == nil { Text("새 계정 · \(model.accountName)").tag(model.draft.id) }
                 }.disabled(!model.canChangeAccount)
-                Button("계정 추가") { model.addAccount() }.disabled(!model.canChangeAccount || model.settingsCorrupt)
+                Button("계정 추가") { model.navigate(to: .newAccount(id)) }.disabled(!model.canChangeAccount || model.settingsCorrupt)
             }
             HStack {
                 TextField("계정 이름 (예: 개인 / 업무)", text: $model.accountName).textFieldStyle(.roundedBorder).accessibilityLabel("계정 이름")
@@ -218,6 +276,7 @@ private struct ConnectionEditor: View {
                     : String(localized: "새 계정은 로그인과 사용량 확인에 성공한 뒤 저장됩니다. 다른 계정의 로그인·로컬 폴더 동의를 복사하지 않습니다."))
                  : String(localized: "선택한 계정만 갱신·재로그인·삭제합니다. 계정별 한도는 합산하지 않습니다."))
                 .font(.subheadline).foregroundStyle(.subdued)
+            if let message = model.message { Text(message).font(.callout).fixedSize(horizontal: false, vertical: true) }
             Divider()
             if id.supportsDirectLogin {
                 DisclosureGroup(isExpanded: $loginExpanded) {
@@ -227,7 +286,8 @@ private struct ConnectionEditor: View {
                     }.padding(.top, 12)
                 } label: { Label(model.connection(id).enabled ? String(localized: "로그인 관리 · 재연결") : String(localized: "로그인하여 연결"), systemImage: "lock.shield").font(.headline) }
                     .id(anchor("login"))
-                    .onChange(of: loginExpanded) { if !loginExpanded { model.cancelOAuth() } }
+                // Collapsing the section hides the form, not a sign-in that is still running.
+                if !loginExpanded { loginStatus }
                 Toggle("고급: 기존 CLI / 수동 세션 연결", isOn: $legacyEnabled).font(.subheadline).disabled(model.busy)
             } else {
                 Label("공식 CLI로 연결", systemImage: "terminal").font(.headline)
@@ -272,21 +332,22 @@ private struct ConnectionEditor: View {
             HStack {
                 Button { Task { if await model.connect(id, rawSecret: secret, executable: executable, organization: organization.isEmpty ? nil : organization, codexHome: codexHome) { secret = "" } } } label: { HStack { if model.busy && model.oauthProgress == nil { ProgressView().controlSize(.small) }; Text(id.isCLI ? String(localized: "기존 CLI 읽기 연결 저장") : String(localized: "수동 세션 연결 테스트 및 저장")) } }.buttonStyle(.borderedProminent).disabled(!consent || model.busy || model.settingsCorrupt || (id.isCLI ? executable == nil : secret.isEmpty))
             }
+            SectionNoticeView(section: .manual)
             }
-            HStack {
-                Button("새로고침") {
-                    let accountID = connectionID
-                    Task { await model.refreshAccount(accountID) }
-                }.disabled(refreshBlocked)
-                Spacer()
-                Button("계정 삭제", role: .destructive) {
-                    disconnectTarget = connectionID
-                    confirmDisconnect = true
-                }.disabled(model.busy || model.selectedConnectionID == nil || model.settingsCorrupt || model.terminating)
+            if let accountID = model.selectedConnectionID {
+                Divider()
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("메뉴 막대에 이 계정 고정", isOn: Binding(get: { model.settings.pinnedConnectionID == accountID }, set: { model.settings.pinnedConnectionID = $0 ? accountID : nil; model.persistPreferences() })).font(.callout).disabled(model.busy || model.settingsCorrupt)
+                        Text("고정한 계정이 없으면 가장 적게 남은 한도를 표시합니다.").font(.subheadline).foregroundStyle(.subdued)
+                    }
+                    Spacer()
+                    Button("계정 삭제", role: .destructive) {
+                        disconnectTarget = accountID
+                        confirmDisconnect = true
+                    }.disabled(model.busy || model.settingsCorrupt || model.terminating)
+                }
             }
-            if let message = model.message { Text(message).font(.subheadline).foregroundStyle(.subdued).accessibilityLabel(message) }
-            Divider()
-            Toggle("메뉴 막대에 이 계정 고정", isOn: Binding(get: { model.settings.pinnedConnectionID == model.selectedConnectionID && model.selectedConnectionID != nil }, set: { model.settings.pinnedConnectionID = $0 ? model.selectedConnectionID : nil; model.persistPreferences() })).font(.callout).disabled(model.busy || model.selectedConnectionID == nil || model.settingsCorrupt)
             if id == .codex || id == .claude {
                 DisclosureGroup("로컬 기록 · 별도 읽기 동의", isExpanded: $localExpanded) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -314,12 +375,17 @@ private struct ConnectionEditor: View {
                             confirmLocalDisconnect = true
                         }.disabled(model.busy || model.settingsCorrupt || model.terminating)
                     }
+                    SectionNoticeView(section: .local)
                     Text("선택하면 기존 로컬 기록 연결을 교체합니다. 이 Mac의 기록이며 로그인한 원격 계정의 총량이 아닙니다. 웹 연결 없이도 사용할 수 있고, 원본 대화·인증정보는 저장하거나 전송하지 않습니다.").font(.subheadline).foregroundStyle(.subdued)
                 }.padding(.top, 10)
                 }.font(.callout)
+                if !localExpanded { SectionNoticeView(section: .local) }
             }
         }.padding(24).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
         .tint(id.accent)
+        .onChange(of: model.sectionNotice) {
+            if let notice = model.sectionNotice { AccessibilityNotification.Announcement(notice.text).post() }
+        }
         .onAppear {
             guard !initialized else { return }
             let connection = model.connection(id)
@@ -364,18 +430,27 @@ private struct ConnectionEditor: View {
                 .id(anchor("direct"))
             HStack {
                 Button(model.connection(id).enabled ? String(localized: "\(id.title) 재로그인") : String(localized: "\(id.title) 로그인")) { model.startDirectLogin(id) }.buttonStyle(.borderedProminent).disabled(!oauthConsent || model.busy || model.settingsCorrupt)
-                if model.oauthProgress != nil { Button("인증 취소") { model.cancelOAuth() }.disabled(!model.canCancelOAuth) }
             }
-            if let code = model.oauthUserCode {
-                Text(code).font(.title.monospaced()).textSelection(.enabled).accessibilityLabel(Text("인증 코드 \(code)"))
-                if let url = model.oauthVerificationURL { Link("브라우저에서 코드 입력", destination: url) }
-                Text("이 창에서 요청한 코드만 승인하세요. 로그인 화면에 표시되는 클라이언트 이름은 AI Limit와 다를 수 있습니다.").font(.subheadline)
-            }
-            if let progress = model.oauthProgress { HStack { ProgressView().controlSize(.small); Text(progress).font(.subheadline) } }
+            loginStatus
             if model.connection(id).enabled {
                 Label(model.connection(id).directAuthentication == true ? String(localized: "직접 로그인 연결 사용 중") : String(localized: "기존 연결 유지 중 · 직접 로그인 성공 후 교체됩니다."), systemImage: "link").font(.subheadline)
             }
-        }.padding(16).background(id.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(id.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+    }
+    @ViewBuilder private var loginStatus: some View {
+        if let code = model.oauthUserCode {
+            Text(code).font(.title.monospaced()).textSelection(.enabled).accessibilityLabel(Text("인증 코드 \(code)"))
+            if let url = model.oauthVerificationURL { Link("브라우저에서 코드 입력", destination: url) }
+            Text("이 창에서 요청한 코드만 승인하세요. 로그인 화면에 표시되는 클라이언트 이름은 AI Limit와 다를 수 있습니다.").font(.subheadline)
+        }
+        if let progress = model.oauthProgress {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(progress).font(.callout)
+                Button("인증 취소") { model.cancelOAuth() }.disabled(!model.canCancelOAuth)
+            }
+        }
+        SectionNoticeView(section: .login)
     }
     private var directInstructions: String {
         switch id {
@@ -396,14 +471,6 @@ private struct ConnectionEditor: View {
         return id == .antigravity ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin") : nil
     }
     private func anchor(_ section: String) -> String { "\(connectionID)-\(section)" }
-    private var refreshBlocked: Bool {
-        let connection = model.connection(id)
-        let state = model.snapshot.providers.first { $0.connectionID == connectionID }
-        return (!connection.enabled && connection.localConsentedAt == nil)
-            || model.busy || model.terminating || model.settingsCorrupt
-            || state?.status == .loading || (state?.retryAfter.map { $0 > Date() } ?? false)
-    }
-
     @MainActor private func applyReveal() async {
         guard initialized, canFocus, !model.busy,
               let request = model.editorReveal, request.connectionID == connectionID else { return }
@@ -473,42 +540,50 @@ private struct ConnectionEditor: View {
     }
 }
 
-private struct DetailRecoveryView: View {
+private struct SectionNoticeView: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.colorScheme) private var colorScheme
+    let section: SectionNotice.Section
+    var body: some View {
+        if let notice = model.sectionNotice, notice.section == section {
+            Label(notice.text, systemImage: symbol(notice.kind)).font(.callout.weight(notice.kind == .failure ? .medium : .regular))
+                .foregroundStyle(notice.kind == .failure ? QuotaLevel.exhausted.color(colorScheme) : .primary)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+    }
+    private func symbol(_ kind: SectionNotice.Kind) -> String {
+        switch kind {
+        case .success: "checkmark.circle.fill"
+        case .failure: "exclamationmark.triangle.fill"
+        case .info: "info.circle"
+        }
+    }
+}
+
+private struct AccountActions: View {
     @EnvironmentObject var model: AppModel
     let state: ProviderState
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            let status = UsageFormat.connectionStatusPresentation(state.status)
             let backoff = state.retryAfter.map { $0 > context.date } ?? false
-            VStack(alignment: .leading, spacing: 10) {
-                Label(status.label, systemImage: status.symbol).font(.headline)
+            VStack(alignment: .leading, spacing: 8) {
                 if backoff, let retry = state.retryAfter {
                     Text("다음 조회 가능: \(retry.formatted(date: .abbreviated, time: .standard))")
                         .font(.subheadline).foregroundStyle(.subdued)
                 }
-                if let message = state.message { Text(message).font(.callout).foregroundStyle(.subdued) }
                 HStack {
                     switch state.status {
                     case .needsAuthentication:
                         Button(authenticationActionTitle) { reveal(.login) }
                             .disabled(!canReveal)
                     case .failed:
-                        refreshButton(String(localized: "이 계정 다시 조회"), blocked: backoff)
                         Button("연결 설정") { reveal(.login) }.disabled(!canReveal)
                     case .unavailable:
                         Link("서비스 열기", destination: state.provider.dashboard)
                         Button("연결 설정") { reveal(.login) }.disabled(!canReveal)
-                        refreshButton(String(localized: "이 계정 다시 조회"), blocked: backoff)
-                    case .loading:
-                        ProgressView().controlSize(.small)
-                        Text("사용량 조회 중").font(.callout)
-                    case .ready:
-                        if UsageFormat.observationIssue(state, at: context.date) != nil {
-                            refreshButton(String(localized: "이 계정 새로고침"), blocked: backoff)
-                        } else {
-                            Button("연결 설정") { reveal(.login) }.disabled(!canReveal)
-                        }
+                    case .loading, .ready:
+                        EmptyView()
                     case .disconnected:
                         Button("구독 한도 연결") { reveal(.login) }.disabled(!canReveal)
                         if state.provider == .codex || state.provider == .claude {
@@ -518,12 +593,21 @@ private struct DetailRecoveryView: View {
                             }.disabled(!canReveal)
                         }
                     }
-                }.buttonStyle(.bordered).controlSize(.small)
-            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                    if collects {
+                        let accountID = state.connectionID
+                        Button { Task { await model.refreshAccount(accountID) } } label: { Label("새로고침", systemImage: "arrow.clockwise") }
+                            .keyboardShortcut("r").help("이 계정 새로고침 (⌘R)")
+                            .disabled(backoff || state.status == .loading || model.busy || model.settingsCorrupt || model.terminating)
+                    }
+                }.buttonStyle(.bordered)
+            }
         }
     }
 
+    /// Whether refreshing would read anything: a connected login or permitted local logs.
+    private var collects: Bool {
+        model.settings.connections.first { $0.id == state.connectionID }.map { $0.enabled || $0.localConsentedAt != nil } ?? false
+    }
     private var canReveal: Bool { model.canChangeAccount && !model.settingsCorrupt && !model.terminating }
     private var authenticationActionTitle: String {
         let connection = model.settings.connections.first { $0.id == state.connectionID }
@@ -533,12 +617,6 @@ private struct DetailRecoveryView: View {
     private func reveal(_ section: EditorSection) {
         let accountID = state.connectionID
         model.revealEditor(accountID: accountID, section: section)
-    }
-    private func refreshButton(_ title: String, blocked: Bool) -> some View {
-        Button(title) {
-            let accountID = state.connectionID
-            Task { await model.refreshAccount(accountID) }
-        }.disabled(blocked || model.busy || model.settingsCorrupt || model.terminating)
     }
 }
 

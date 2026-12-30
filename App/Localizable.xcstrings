@@ -2131,6 +2131,34 @@
         }
       }
     },
+    "계정 %lld개" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld account"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld accounts"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계정 %lld개"
+          }
+        }
+      }
+    },
     "계정 관리" : {
       "localizations" : {
         "en" : {
@@ -2399,6 +2427,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "고정 계정 식별자가 잘못되었습니다."
+          }
+        }
+      }
+    },
+    "고정한 계정이 없으면 가장 적게 남은 한도를 표시합니다." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Without a pinned account, the menu bar shows the lowest limit."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "고정한 계정이 없으면 가장 적게 남은 한도를 표시합니다."
           }
         }
       }
@@ -3577,6 +3621,22 @@
         }
       }
     },
+    "로컬 기록을 연결했습니다. 집계한 토큰은 위의 사용량 카드에 표시됩니다." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local logs connected. Token totals appear in the usage card above."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로컬 기록을 연결했습니다. 집계한 토큰은 위의 사용량 카드에 표시됩니다."
+          }
+        }
+      }
+    },
     "로컬 연결 저장 실패" : {
       "localizations" : {
         "en" : {
@@ -4435,22 +4495,6 @@
         }
       }
     },
-    "사용량 조회 중" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Checking usage"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "사용량 조회 중"
-          }
-        }
-      }
-    },
     "삭제되었거나 이 Mac에 없는 계정입니다. 위젯 편집에서 계정을 다시 선택하세요." : {
       "localizations" : {
         "en" : {
@@ -5267,22 +5311,6 @@
         }
       }
     },
-    "아래에서 Claude 조직을 선택하고 다시 연결하세요." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Select a Claude organization below and connect again."
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "아래에서 Claude 조직을 선택하고 다시 연결하세요."
-          }
-        }
-      }
-    },
     "아직 확인 전" : {
       "localizations" : {
         "en" : {
@@ -5979,6 +6007,22 @@
         }
       }
     },
+    "위에서 Claude 조직을 선택하고 다시 연결하세요." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select a Claude organization above and connect again."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "위에서 Claude 조직을 선택하고 다시 연결하세요."
+          }
+        }
+      }
+    },
     "위젯 공유 설정 필요" : {
       "localizations" : {
         "en" : {
@@ -6315,22 +6359,6 @@
         }
       }
     },
-    "이 계정 다시 조회" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Retry usage check for this account"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 계정 다시 조회"
-          }
-        }
-      }
-    },
     "이 계정 삭제" : {
       "localizations" : {
         "en" : {
@@ -6347,18 +6375,18 @@
         }
       }
     },
-    "이 계정 새로고침" : {
+    "이 계정 새로고침 (⌘R)" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Refresh this account"
+            "value" : "Refresh this account (⌘R)"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 계정 새로고침"
+            "value" : "이 계정 새로고침 (⌘R)"
           }
         }
       }
@@ -7207,6 +7235,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "저장된 사용량·위젯 캐시 정리"
+          }
+        }
+      }
+    },
+    "저장하고 이동" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save and continue"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장하고 이동"
           }
         }
       }
