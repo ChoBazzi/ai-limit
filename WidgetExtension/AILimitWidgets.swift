@@ -18,10 +18,41 @@ struct UsageWidgetView: View {
     @Environment(\.redactionReasons) private var redactionReasons
     private var privacyRedacted: Bool { redactionReasons.contains(.privacy) }
     private var maximum: Int { family == .systemSmall ? 1 : family == .systemMedium ? 4 : 8 }
+    private var subdued: Color { Color(white: UsageFormat.supportingTextWhite(dark: colorScheme == .dark)) }
+
+    /// Fewer accounts get more limits, bars and larger text instead of empty space.
+    private struct Layout {
+        let columns: Int
+        let windows: Int
+        /// Bars and a reset for every limit, instead of one reset line per account.
+        let detailed: Bool
+        let size: CGFloat
+        /// One account across a wide widget: the reset fits beside the limit title.
+        var wide = false
+        var spacing: CGFloat = 0
+        var small: CGFloat { max(10, size - 1) }
+    }
+    /// Preferred first. Optional rows and the widget's height differ, so denser ones follow.
+    private func layouts(for count: Int) -> [Layout] {
+        func wide(_ windows: Int, _ size: CGFloat, _ spacing: CGFloat) -> Layout {
+            Layout(columns: 1, windows: windows, detailed: true, size: size, wide: true, spacing: spacing)
+        }
+        func grid(_ windows: Int, _ size: CGFloat, detailed: Bool = false) -> Layout { Layout(columns: 2, windows: windows, detailed: detailed, size: size) }
+        return switch (family, count) {
+        case (.systemSmall, _): [2, 1].map { Layout(columns: 1, windows: $0, detailed: true, size: 11) }
+        case (.systemMedium, 1): [wide(3, 12, 5), wide(3, 11, 2), wide(2, 11, 2)]
+        case (.systemMedium, 2): [grid(2, 11, detailed: true), grid(2, 11)]
+        case (.systemMedium, _): [grid(2, 10), grid(1, 10)]
+        case (_, 1): [wide(6, 15, 12), wide(6, 13, 6), wide(4, 12, 3)]
+        case (_, 2): [wide(3, 13, 7), wide(3, 12, 3), wide(2, 11, 2)]
+        case (_, 3...4): [grid(2, 11, detailed: true), grid(2, 11)]
+        default: [grid(2, 11), grid(2, 10), grid(1, 10)]
+        }
+    }
     var body: some View {
         let providers = entry.providers
-        let overflow = max(0, providers.count - maximum)
-        let overflowID = overflow > 0 ? providers[family == .systemSmall ? 0 : 1].id : nil
+        let layouts = layouts(for: providers.count)
+        let inset: CGFloat = layouts[0].detailed ? 8 : 6
         VStack(alignment: .leading, spacing: family == .systemMedium ? 0 : 2) {
             if providers.isEmpty {
                 Label("AI Limit", systemImage: "gauge.with.dots.needle.67percent")
@@ -30,36 +61,46 @@ struct UsageWidgetView: View {
                 Label(entry.selection.isEmpty ? String(localized: "앱을 열어 연결 상태 확인") : String(localized: "선택한 계정의 연결 상태 확인"), systemImage: "link.badge.plus").font(.callout)
                 Spacer()
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: family == .systemSmall ? 1 : 2), alignment: .leading, spacing: family == .systemMedium ? 1 : 2) {
-                    ForEach(providers.prefix(maximum)) { state in
-                        Link(destination: state.deepLink) { row(state, overflow: state.id == overflowID ? overflow : 0) }
-                            .buttonStyle(.plain)
-                    }
+                ViewThatFits(in: .vertical) {
+                    ForEach(layouts.indices, id: \.self) { accounts(providers, layout: layouts[$0]) }
                 }
                 Spacer(minLength: 0)
             }
-        }.padding(.horizontal, family == .systemSmall ? 8 : 6)
-            .padding(.vertical, family == .systemSmall ? 8 : family == .systemMedium ? 2 : 6)
+        }.padding(.horizontal, inset)
+            .padding(.vertical, family == .systemMedium && !layouts[0].detailed ? 2 : inset)
             .widgetURL(providers.first?.deepLink ?? URL(string: "ailimit://settings"))
     }
-    private func row(_ state: ProviderState, overflow: Int) -> some View {
+    private func accounts(_ providers: [ProviderState], layout: Layout) -> some View {
+        let overflow = max(0, providers.count - maximum)
+        let overflowID = overflow > 0 ? providers[layout.columns - 1].id : nil
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: layout.columns), alignment: .leading, spacing: layout.detailed ? 6 : family == .systemMedium ? 1 : 2) {
+            ForEach(providers.prefix(maximum)) { state in
+                Link(destination: state.deepLink) { row(state, layout: layout, overflow: state.id == overflowID ? overflow : 0) }
+                    .buttonStyle(.plain)
+            }
+        }
+    }
+    private func row(_ state: ProviderState, layout: Layout, overflow: Int) -> some View {
         let rgb = state.provider.accentRGB
         let accent = Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
         let usage = state.lastSuccess
         let issue = UsageFormat.observationIssue(state, at: entry.date)
         let historical = issue != nil
-        let windows = usage.map { UsageFormat.summaryWindows($0, maximum: 2, at: entry.date) } ?? []
-        return VStack(alignment: .leading, spacing: 0) {
+        let windows = usage.map { UsageFormat.summaryWindows($0, maximum: layout.windows, at: entry.date) } ?? []
+        let status = UsageFormat.connectionStatusPresentation(state.status)
+        let needsAttention = [.needsAuthentication, .failed, .unavailable].contains(state.status)
+        return VStack(alignment: .leading, spacing: layout.spacing) {
             HStack(spacing: 3) {
                 Image(systemName: state.provider.symbolName).foregroundStyle(accent).accessibilityHidden(true)
                 Text(state.accountName).lineLimit(1).truncationMode(.middle).layoutPriority(1)
                     .privacySensitive().help(privacyRedacted ? state.provider.title : state.displayTitle)
+                if layout.wide { Text(state.provider.title).fontWeight(.regular).foregroundStyle(subdued).lineLimit(1) }
                 Spacer(minLength: 0)
                 if overflow > 0 {
-                    Text(verbatim: "+\(overflow.formatted())").font(.system(size: 10)).foregroundStyle(.secondary).fixedSize()
+                    Text(verbatim: "+\(overflow.formatted())").font(.system(size: 10)).foregroundStyle(subdued).fixedSize()
                         .help("외 \(overflow)개 계정")
                 }
-            }.font(.system(size: family == .systemMedium ? 11 : 12, weight: .semibold))
+            }.font(.system(size: layout.size + 1, weight: .semibold))
             if state.provider == .codex || historical || state.status != .ready {
                 HStack(spacing: 4) {
                     if state.provider == .codex {
@@ -68,53 +109,67 @@ struct UsageWidgetView: View {
                             Text(usage?.resetCredits.map { String(localized: "\(String($0.availableCount))개") } ?? "—")
                                 .monospacedDigit().privacySensitive()
                         }
-                        .foregroundStyle(historical ? Color.secondary : Color.primary)
+                        .foregroundStyle(historical ? subdued : Color.primary)
                         .help(privacyRedacted ? String(localized: "리셋권") : UsageFormat.resetCreditsSummary(usage))
                     }
                     if state.status != .ready {
-                        let status = UsageFormat.connectionStatusPresentation(state.status)
-                        Image(systemName: status.symbol).help(status.label)
-                            .foregroundStyle([.needsAuthentication, .failed, .unavailable].contains(state.status) ? quotaAccent(.low) : Color.secondary)
+                        // The reason, not only a symbol: it tells the user what to do.
+                        HStack(spacing: 2) {
+                            Image(systemName: status.symbol)
+                            if state.status != .loading { Text(status.label) }
+                        }.layoutPriority(1).help(status.label).foregroundStyle(needsAttention ? quotaAccent(.low) : subdued)
                     }
-                    if historical {
-                        Text("이전 관찰").foregroundStyle(.secondary).help(privacyRedacted ? String(localized: "이전 관찰") : issue ?? "")
+                    if historical, !needsAttention, state.status != .disconnected {
+                        Text("이전 값").foregroundStyle(subdued).help(privacyRedacted ? String(localized: "이전 값") : issue ?? "")
                     }
-                }.font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                }.font(.system(size: layout.small, weight: .semibold)).lineLimit(1)
             }
             if !windows.isEmpty {
                 ForEach(windows) { window in
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: layout.wide ? 6 : 2) {
                             Text(window.title).lineLimit(1)
+                            if layout.wide {
+                                ViewThatFits(in: .horizontal) {
+                                    Text(UsageFormat.resetDisplay(window, at: entry.date))
+                                    Text(UsageFormat.resetSummary(window, at: entry.date))
+                                }.font(.system(size: layout.small)).monospacedDigit().lineLimit(1).foregroundStyle(subdued).privacySensitive()
+                            }
                             Spacer(minLength: 0)
-                            if !privacyRedacted, let warning = warningCaption(window) {
-                                Label(warning, systemImage: warningSymbol(window))
-                                    .font(.system(size: 10, weight: .semibold)).fixedSize()
+                            if !privacyRedacted, let warning = UsageFormat.shortWarning(window) {
+                                HStack(spacing: 2) {
+                                    Image(systemName: warning.symbol)
+                                    // Narrow columns need the space for the limit title.
+                                    if layout.wide { Text(warning.label) }
+                                }
+                                    .font(.system(size: layout.small, weight: .semibold)).fixedSize()
                                     .foregroundStyle(quotaColor(window, historical: historical))
                                     .privacySensitive()
                             }
-                            Text(UsageFormat.compactQuota(window)).fontWeight(.semibold)
+                            Text(UsageFormat.compactQuota(window)).font(.system(size: layout.size + (layout.wide ? 3 : layout.detailed ? 1 : 0), weight: .semibold))
                                 .monospacedDigit().fixedSize(horizontal: true, vertical: false)
                                 .foregroundStyle(quotaColor(window, historical: historical)).privacySensitive()
-                        }.font(.system(size: family == .systemMedium ? 10 : 11))
-                        if family == .systemSmall {
+                        }.font(.system(size: layout.size))
+                        if layout.detailed {
                             if let remaining = UsageFormat.remainingPercent(window) {
                                 GeometryReader { geometry in
-                                    Capsule().fill(Color.secondary.opacity(0.15)).overlay(alignment: .leading) {
+                                    Capsule().fill(remaining == 0 && !privacyRedacted ? quotaColor(window, historical: historical).opacity(0.35) : Color.secondary.opacity(0.18)).overlay(alignment: .leading) {
                                         if !privacyRedacted {
-                                            Capsule().fill(quotaColor(window, historical: historical)).frame(width: geometry.size.width * remaining / 100)
+                                            Capsule().fill(historical ? Color.secondary : quotaColor(window, historical: false)).frame(width: geometry.size.width * remaining / 100)
                                                 .privacySensitive()
                                         }
                                     }
-                                }.frame(height: 3).accessibilityHidden(true)
+                                }.frame(height: layout.wide ? 5 : 3).accessibilityHidden(true)
                             }
-                            ViewThatFits(in: .horizontal) {
-                                Text(UsageFormat.resetDisplay(window, at: entry.date))
-                                Text(UsageFormat.resetSummary(window, at: entry.date)).lineLimit(1)
+                            if !layout.wide {
+                                ViewThatFits(in: .horizontal) {
+                                    Text(UsageFormat.resetDisplay(window, at: entry.date))
+                                    Text(UsageFormat.resetSummary(window, at: entry.date)).lineLimit(1)
+                                }
+                                .font(.system(size: 11)).monospacedDigit()
+                                .foregroundStyle(historical ? subdued : Color.primary)
+                                .privacySensitive().help(privacyRedacted ? String(localized: "리셋") : UsageFormat.resetLabel(window, at: entry.date))
                             }
-                            .font(.system(size: 11, weight: .semibold)).monospacedDigit()
-                            .foregroundStyle(historical ? Color.secondary : Color.primary)
-                            .privacySensitive().help(privacyRedacted ? String(localized: "리셋") : UsageFormat.resetLabel(window, at: entry.date))
                         }
                     }
                 }
@@ -123,37 +178,36 @@ struct UsageWidgetView: View {
                     Text(balance.title).lineLimit(1)
                     Text(UsageFormat.amount(balance.amount, unit: balance.unit))
                         .lineLimit(1).monospacedDigit().layoutPriority(1).privacySensitive()
-                }.font(.system(size: 10)).foregroundStyle(historical ? Color.secondary : Color.primary)
+                }.font(.system(size: layout.size)).foregroundStyle(historical ? subdued : Color.primary)
             } else {
-                Text("사용량 미제공").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text("사용량 정보 없음").font(.system(size: layout.small)).foregroundStyle(subdued)
             }
-            if family != .systemSmall, let selected = usage?.mostLimited ?? windows.first {
+            if !layout.detailed, let selected = UsageFormat.limitingWindow(state, at: entry.date) ?? windows.first {
                 let extraWindows = (usage?.windows.count ?? 0) - windows.count
                 ViewThatFits(in: .horizontal) {
                     resetLine(selected.title, countdown: UsageFormat.resetDisplay(selected, at: entry.date), extraWindows: extraWindows)
                     resetLine(selected.title, countdown: UsageFormat.resetSummary(selected, at: entry.date), extraWindows: extraWindows)
                 }
                 .font(.system(size: 10, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(historical ? Color.secondary : Color.primary)
+                .foregroundStyle(historical ? subdued : Color.primary)
                 .help(privacyRedacted ? String(localized: "리셋") : selected.title + " · " + UsageFormat.resetLabel(selected, at: entry.date))
             }
             if !state.localTokens.isEmpty || state.localMessage != nil {
-                localSummary(state)
+                localSummary(state, size: layout.small)
             }
-            if family == .systemSmall {
-                HStack(spacing: 2) {
+            if layout.detailed {
+                HStack(spacing: 4) {
                     if let usage {
-                        Text("관찰")
-                        Text(usage.fetchedAt.formatted(date: historical ? .abbreviated : .omitted, time: .shortened))
-                            .privacySensitive()
+                        Text(UsageFormat.checkedTime(usage.fetchedAt, at: entry.date)).privacySensitive()
                         if usage.windows.count > windows.count { Text("+\(usage.windows.count - windows.count) 한도") }
                     } else {
-                        Text("아직 관찰 없음")
+                        Text("아직 확인 전")
                     }
-                }.font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                }.font(.system(size: layout.small)).foregroundStyle(subdued).lineLimit(1)
             }
         }
-        .padding(.horizontal, family == .systemSmall ? 0 : 4)
+        .padding(.horizontal, family == .systemSmall ? 0 : layout.wide ? 8 : 4)
+        .padding(.vertical, layout.wide ? 6 : 0)
         .background(Color.secondary.opacity(family == .systemSmall ? 0 : 0.06), in: RoundedRectangle(cornerRadius: 6))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(overflow > 0 ? String(localized: "\(accessibilitySummary(state)), 외 \(String(overflow))개 계정") : accessibilitySummary(state))
@@ -166,7 +220,7 @@ struct UsageWidgetView: View {
             if extraWindows > 0 { Text(verbatim: "+\(extraWindows.formatted())").fixedSize() }
         }
     }
-    private func localSummary(_ state: ProviderState) -> some View {
+    private func localSummary(_ state: ProviderState, size: CGFloat) -> some View {
         Group {
             if let summary = state.localTokens.first(where: { $0.scope == "localSession" || $0.scope == "ompSession" }) ?? state.localTokens.first {
                 let value = Text(compactTokens(summary.counters)).monospacedDigit().lineLimit(1).truncationMode(.middle)
@@ -180,14 +234,14 @@ struct UsageWidgetView: View {
                         value.privacySensitive()
                     }
                     if summary.isPartial { Image(systemName: "circle.lefthalf.filled").help("일부 기록") }
-                    if entry.date.timeIntervalSince(summary.observedAt) >= 900 { Image(systemName: "clock.badge.exclamationmark").help("오래된 로컬 관찰") }
+                    if entry.date.timeIntervalSince(summary.observedAt) >= 900 { Image(systemName: "clock.badge.exclamationmark").help("오래된 로컬 기록") }
                     if state.localMessage != nil { Image(systemName: "exclamationmark.triangle").help("로컬 기록 확인 필요") }
                 }
             } else {
                 Label("로컬 기록 확인 필요", systemImage: "exclamationmark.triangle")
             }
         }
-        .font(.system(size: 10)).foregroundStyle(.secondary)
+        .font(.system(size: size)).foregroundStyle(subdued)
         .help(privacyRedacted ? String(localized: "로컬 기록") : UsageFormat.localTokens(state, at: entry.date))
     }
     private func localScope(_ summary: TokenSummary) -> String {
@@ -203,14 +257,14 @@ struct UsageWidgetView: View {
         case let (.some(input), .some(output)): return String(localized: "입력 \(input.formatted(.number.notation(.compactName))) · 출력 \(output.formatted(.number.notation(.compactName)))")
         case let (.some(input), .none): return String(localized: "입력 \(input.formatted(.number.notation(.compactName)))")
         case let (.none, .some(output)): return String(localized: "출력 \(output.formatted(.number.notation(.compactName)))")
-        case (.none, .none): return String(localized: "토큰 미제공")
+        case (.none, .none): return String(localized: "토큰 수 없음")
         }
     }
     private func quotaColor(_ window: QuotaWindow, historical: Bool) -> Color {
-        if historical || privacyRedacted { return .secondary }
+        if historical || privacyRedacted { return subdued }
         let level = UsageFormat.level(window)
         switch level {
-        case .unknown, .unlimited: return .secondary
+        case .unknown, .unlimited: return subdued
         default: return quotaAccent(level)
         }
     }
@@ -218,28 +272,13 @@ struct UsageWidgetView: View {
         let rgb = level.accentRGB(dark: colorScheme == .dark)
         return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
-    private func warningSymbol(_ window: QuotaWindow) -> String {
-        switch UsageFormat.level(window) {
-        case .exhausted: return "nosign"
-        case .exceeded: return "exclamationmark.octagon.fill"
-        default: return "exclamationmark.triangle.fill"
-        }
-    }
-    private func warningCaption(_ window: QuotaWindow) -> String? {
-        switch UsageFormat.level(window) {
-        case .low: return String(localized: "임박")
-        case .exhausted: return String(localized: "소진")
-        case .exceeded: return String(localized: "초과")
-        default: return nil
-        }
-    }
     private func accessibilitySummary(_ state: ProviderState) -> String {
         let status = UsageFormat.connectionStatusPresentation(state.status).label
         if privacyRedacted { return state.provider.title + ", " + status }
         var result = state.displayTitle + ", " + status
         result += ", " + (state.lastSuccess.map {
-            String(localized: "관찰 \($0.fetchedAt.formatted(date: .abbreviated, time: .shortened))")
-        } ?? String(localized: "아직 관찰 없음"))
+            String(localized: "\($0.fetchedAt.formatted(date: .abbreviated, time: .shortened)) 확인")
+        } ?? String(localized: "아직 확인 전"))
         if let issue = UsageFormat.observationIssue(state, at: entry.date) { result += ", " + issue }
         if let usage = state.lastSuccess {
             for window in usage.windows {
@@ -252,13 +291,13 @@ struct UsageWidgetView: View {
                     result += ", " + reset
                     if window.resetsAt != nil && window.resetPrecision != .dateOnly
                         || window.resetPrecision == .dateOnly && window.hasResetElapsed(at: entry.date) {
-                        result += " · " + String(localized: "시각 미제공")
+                        result += " · " + String(localized: "시각 알 수 없음")
                     }
                 }
                 if let note = window.resetDescription { result += ", " + note }
             }
             for balance in usage.balances { result += ", " + balance.title + " " + UsageFormat.amount(balance.amount, unit: balance.unit) }
-        } else { result += ", " + String(localized: "사용량 미제공") }
+        } else { result += ", " + String(localized: "사용량 정보 없음") }
         if !state.localTokens.isEmpty || state.localMessage != nil {
             result += ", " + UsageFormat.localTokens(state, at: entry.date)
             result += ", " + String(localized: "이 Mac의 로컬 기록이며 원격 계정 전체 사용량이 아닙니다")

@@ -5,7 +5,11 @@ struct UsageEntry: TimelineEntry {
     let date: Date
     let snapshot: SharedSnapshot?
     let selection: [String]
-    var providers: [ProviderState] { snapshot?.orderedProviders(selection: selection) ?? [] }
+    /// Accounts the user picked keep the picked order.
+    var providers: [ProviderState] {
+        let states = snapshot?.orderedProviders(selection: selection) ?? []
+        return selection.isEmpty ? UsageFormat.byUrgency(states, at: date) : states
+    }
 }
 struct SnapshotTimelineProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> UsageEntry { UsageEntry(date: .now, snapshot: nil, selection: []) }
