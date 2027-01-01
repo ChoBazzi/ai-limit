@@ -1,5 +1,10 @@
 # AI Limit
 
+> [!WARNING]
+> OpenAI, Anthropic, Google 등 서비스 제공사와 **관련 없는 비공식 개인 프로젝트**입니다. 일부 연결은 비공식 API를 사용하며, 서비스 약관에 따라 계정이 제한될 수 있습니다. 각 서비스의 약관을 확인하고 본인 책임으로 사용하세요.
+>
+> This is an **unofficial personal project**, not affiliated with OpenAI, Anthropic, Google, or any other provider. Some connections use unofficial APIs, and providers may restrict your account under their terms. Check each service's terms and use it at your own risk.
+
 macOS 14 이상에서 개인 AI 구독과 코딩 도구의 **보고된 사용량**을 보여 주는 Swift 6 메뉴 막대 앱과 WidgetKit 확장입니다. 한국어·영어 UI(macOS 언어 설정을 따름), 라이트/다크/시스템 테마, **서비스별 여러 계정**, 계정별 연결 동의와 선택적 로컬 토큰 보기를 제공합니다.
 
 **현재 검증 범위:** 9개 공급자의 합성 계약 fixture, 상태/보안/로컬 기록 회귀 테스트, unsigned 앱·확장 빌드, 실제 macOS 메뉴/설정 앱 실행을 검증했습니다. **Antigravity만 실제 `agy` 1.6.4 로그인으로 조회를 확인**했고 나머지 공급자의 실계정은 미검증입니다. Apple Team 서명을 사용한 실제 App Group 공유·WidgetKit 갤러리 등록은 미검증입니다.
