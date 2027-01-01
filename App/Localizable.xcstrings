@@ -2857,22 +2857,6 @@
         }
       }
     },
-    "기본 설정 저장" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saving default settings"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "기본 설정 저장"
-          }
-        }
-      }
-    },
     "기본값" : {
       "localizations" : {
         "en" : {
@@ -5439,18 +5423,18 @@
         }
       }
     },
-    "앱 전용 로그인 정보 삭제" : {
+    "앱 전용 로그인 정보 삭제와 기본 설정 저장" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deleting app sign-in credentials"
+            "value" : "Deleting saved sign-ins and saving default settings"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "앱 전용 로그인 정보 삭제"
+            "value" : "앱 전용 로그인 정보 삭제와 기본 설정 저장"
           }
         }
       }

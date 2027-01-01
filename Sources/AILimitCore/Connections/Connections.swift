@@ -1,5 +1,4 @@
 import Foundation
-import Security
 import AILimitShared
 
 public enum LocalTokenSource: String, Codable, Sendable { case native, omp }
@@ -114,8 +113,8 @@ public final class SettingsStore: Sendable {
 }
 public protocol SecretStore: Sendable { func load(_ accountID: String) throws -> String?; func save(_ secret: String, for accountID: String) throws; func remove(_ accountID: String) throws; func removeAll() throws }
 /// A Keychain call can block until the user answers a system permission prompt.
-/// Keep it off the main actor and the cooperative pool so one prompt stalls only
-/// the account that needs it.
+/// Keep it off the main actor and the cooperative pool so a prompt stalls only the
+/// accounts that need the answer.
 private let secretQueue = DispatchQueue(label: "dev.bazzi.ai-limit.secrets", qos: .utility, attributes: .concurrent)
 
 private final class SecretLoad: @unchecked Sendable {
@@ -151,9 +150,14 @@ extension SecretStore {
         }
     }
     /// Not cancellable: a rotated token must be stored once its exchange succeeded.
-    func saveDetached(_ secret: String, for accountID: String) async throws {
+    public func saveDetached(_ secret: String, for accountID: String) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             secretQueue.async { continuation.resume(with: Result { try self.save(secret, for: accountID) }) }
+        }
+    }
+    public func removeAllDetached() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            secretQueue.async { continuation.resume(with: Result { try self.removeAll() }) }
         }
     }
 }
@@ -167,19 +171,6 @@ struct PrefetchedSecret: SecretStore {
     func save(_ secret: String, for accountID: String) throws { try store.save(secret, for: accountID) }
     func remove(_ accountID: String) throws { try store.remove(accountID) }
     func removeAll() throws { try store.removeAll() }
-}
-public struct KeychainStore: SecretStore {
-    private let service: String
-    public init(service: String = "dev.bazzi.ai-limit.credentials") { self.service = service }
-    private func query(_ accountID: String) -> [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: accountID] }
-    public func load(_ accountID: String) throws -> String? { var q = query(accountID); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne; var value: CFTypeRef?; let status = SecItemCopyMatching(q as CFDictionary, &value); if status == errSecItemNotFound { return nil }; guard status == errSecSuccess, let data = value as? Data else { throw UsageError.configuration(String(localized: "앱 전용 Keychain을 읽을 수 없습니다.")) }; /* A damaged record is an invalid login of this account, not a Keychain failure. */ return String(decoding: data, as: UTF8.self) }
-    public func save(_ secret: String, for accountID: String) throws { let attributes = [kSecValueData as String: Data(secret.utf8)]; let status = SecItemUpdate(query(accountID) as CFDictionary, attributes as CFDictionary); if status == errSecItemNotFound { var q = query(accountID); q.merge(attributes) { _, new in new }; q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly; guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else { throw UsageError.configuration(String(localized: "Keychain 저장 실패")) } } else if status != errSecSuccess { throw UsageError.configuration(String(localized: "Keychain 저장 실패")) } }
-    public func remove(_ accountID: String) throws { let status = SecItemDelete(query(accountID) as CFDictionary); guard status == errSecSuccess || status == errSecItemNotFound else { throw UsageError.configuration(String(localized: "Keychain 삭제 실패")) } }
-    public func removeAll() throws {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw UsageError.configuration(String(localized: "Keychain 삭제 실패")) }
-    }
 }
 public struct SuppliedSecret: SecretStore { private let value: String; public init(_ value: String) { self.value = value }; public func load(_ accountID: String) throws -> String? { value }; public func save(_ secret: String, for accountID: String) throws { throw UsageError.configuration(String(localized: "읽기 전용")) }; public func remove(_ accountID: String) throws { throw UsageError.configuration(String(localized: "읽기 전용")) }; public func removeAll() throws { throw UsageError.configuration(String(localized: "읽기 전용")) } }
 

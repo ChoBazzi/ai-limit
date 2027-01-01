@@ -80,6 +80,8 @@ final class AppModel: ObservableObject {
     private var oauthCommitting = false
     /// Storing a verified connection. Neither cancelling a login nor quitting interrupts it.
     private var commitTask: Task<Void, any Error>?
+    /// Account change already on disk whose Keychain step is still running.
+    private var pendingChange: ((inout ConnectionSettings) -> Void)?
     private weak var oauthWindow: NSWindow?
     private var closeObserver: NSObjectProtocol?
     private let settingsStore: SettingsStore
@@ -160,7 +162,7 @@ final class AppModel: ObservableObject {
             // The user may have reconnected or deleted the account meanwhile.
             guard let index = updated.connections.firstIndex(where: { $0.id == id && $0.directAuthentication == true && !$0.enabled }) else { continue }
             updated.connections[index].directAuthentication = nil
-            do { try settingsStore.save(updated); settings = updated } catch { continue }
+            do { try persist(updated); settings = updated } catch { continue }
         }
     }
     /// Low Power Mode lengthens the chosen interval without changing the setting.
@@ -332,7 +334,13 @@ final class AppModel: ObservableObject {
             message = String(localized: "계정 이름을 저장했습니다. 사용량과 로그인은 유지됩니다.")
         } catch { message = (error as? UsageError)?.localizedDescription ?? String(localized: "계정 이름 저장 실패") }
     }
-    func persistPreferences() { applyAppearance(); guard !settingsCorrupt else { return }; do { try settingsStore.save(settings) } catch { message = String(localized: "설정을 저장하지 못했습니다.") } }
+    func persistPreferences() { applyAppearance(); guard !settingsCorrupt else { return }; do { try persist(settings) } catch { message = String(localized: "설정을 저장하지 못했습니다.") } }
+    /// Preferences can change during a Keychain prompt; the file must keep the account change.
+    private func persist(_ value: ConnectionSettings) throws {
+        var value = value
+        pendingChange?(&value)
+        try settingsStore.save(value)
+    }
     func attachApplication(_ application: NSApplication) {
         self.application = application
         applyAppearance()
@@ -398,7 +406,7 @@ final class AppModel: ObservableObject {
             var updated = settings
             if let warnings { updated.alertWarnings = warnings }
             if let recoveries { updated.alertRecoveries = recoveries }
-            do { try settingsStore.save(updated) }
+            do { try persist(updated) }
             catch { appSettingsMessage = String(localized: "알림 설정을 저장하지 못했습니다."); return }
             // Changes made while alerts were off are not news, even if an old record remains.
             if !settings.alertWarnings, !settings.alertRecoveries { alertMemory = QuotaAlertMemory() }
@@ -535,8 +543,12 @@ final class AppModel: ObservableObject {
     /// Once this starts the verified connection is stored even if the user cancels or quits.
     private func commit(_ candidate: Connection, secret: String?, initial: UsageSnapshot) async throws {
         try initial.requireObservedUsage()
+        try await finishing { [self] in try await store(candidate, secret: secret, initial: initial) }
+    }
+    /// Runs a settings and Keychain change to its end; quitting waits for it.
+    private func finishing(_ change: @escaping @MainActor () async throws -> Void) async throws {
         guard !terminating, commitTask == nil else { throw CancellationError() }
-        let task = Task { try await store(candidate, secret: secret, initial: initial) }
+        let task = Task { try await change() }
         commitTask = task
         defer { commitTask = nil }
         try await task.value
@@ -544,11 +556,11 @@ final class AppModel: ObservableObject {
     private func store(_ candidate: Connection, secret: String?, initial: UsageSnapshot) async throws {
         await coordinator.pause(candidate.id)
         do {
-            var updated = settings
-            if let index = updated.connections.firstIndex(where: { $0.id == candidate.id }) { updated.connections[index] = candidate }
-            else { updated.connections.append(candidate) }
-            try saveSettings(updated) {
-                if let secret { try secrets.save(secret, for: candidate.id) } else { try secrets.remove(candidate.id) }
+            try await saveSettings { settings in
+                if let index = settings.connections.firstIndex(where: { $0.id == candidate.id }) { settings.connections[index] = candidate }
+                else { settings.connections.append(candidate) }
+            } thenKeychain: {
+                if let secret { try await secrets.saveDetached(secret, for: candidate.id) } else { try await secrets.removeDetached(candidate.id) }
             }
             selectedConnectionID = candidate.id; accountName = candidate.accountName
             await coordinator.replace(candidate, initial: initial)
@@ -559,13 +571,15 @@ final class AppModel: ObservableObject {
     }
     /// Settings go first because they can be written back; the Keychain change comes last,
     /// so a failure in either leaves the previous login and settings in place.
-    private func saveSettings(_ updated: ConnectionSettings, thenKeychain change: () throws -> Void) throws {
-        try settingsStore.save(updated)
-        do { try change() } catch {
+    private func saveSettings(_ change: @escaping (inout ConnectionSettings) -> Void, thenKeychain store: () async throws -> Void) async throws {
+        pendingChange = change
+        defer { pendingChange = nil }
+        try persist(settings)
+        do { try await store() } catch {
             try? settingsStore.save(settings) // If this fails too, the next save restores the file.
             throw error
         }
-        settings = updated
+        change(&settings)
     }
     private func openAuthorizationURL(_ url: URL, provider: ProviderID) throws {
         let hosts: Set<String>
@@ -655,18 +669,21 @@ final class AppModel: ObservableObject {
             // Drain this account only: no late refresh can recreate its Keychain item.
             await coordinator.pause(accountID)
             guard !terminating else { return }
-            var updated = settings; updated.connections.removeAll { $0.id == accountID }
-            if updated.pinnedConnectionID == accountID { updated.pinnedConnectionID = nil }
-            try saveSettings(updated) { try secrets.remove(accountID) }
-            notifier.withdraw(accountIDs: [accountID])
-            if selectedConnectionID == accountID { selectDefaultAccount() }
-            do {
-                try await coordinator.disconnect(accountID)
-                snapshotCleanupPending = false
-                message = String(localized: "이 계정의 연결과 전용 Keychain을 삭제했습니다. 다른 계정은 유지됩니다. 승인 권한은 서비스 설정에서 별도로 철회하세요. 기존 CLI 로그인과 원본 로그는 유지됩니다.")
-            } catch {
-                snapshotCleanupPending = true
-                message = String(localized: "계정과 전용 Keychain은 삭제했지만 저장된 사용량 표시를 모두 지우지 못했습니다. 표시 정리를 다시 시도하세요.")
+            try await finishing { [self] in
+                try await saveSettings { settings in
+                    settings.connections.removeAll { $0.id == accountID }
+                    if settings.pinnedConnectionID == accountID { settings.pinnedConnectionID = nil }
+                } thenKeychain: { try await secrets.removeDetached(accountID) }
+                notifier.withdraw(accountIDs: [accountID])
+                if selectedConnectionID == accountID { selectDefaultAccount() }
+                do {
+                    try await coordinator.disconnect(accountID)
+                    snapshotCleanupPending = false
+                    message = String(localized: "이 계정의 연결과 전용 Keychain을 삭제했습니다. 다른 계정은 유지됩니다. 승인 권한은 서비스 설정에서 별도로 철회하세요. 기존 CLI 로그인과 원본 로그는 유지됩니다.")
+                } catch {
+                    snapshotCleanupPending = true
+                    message = String(localized: "계정과 전용 Keychain은 삭제했지만 저장된 사용량 표시를 모두 지우지 못했습니다. 표시 정리를 다시 시도하세요.")
+                }
             }
         } catch {
             await coordinator.resume(accountID)
@@ -745,12 +762,13 @@ final class AppModel: ObservableObject {
             usageHistory = UsageHistory(); try historyStore.clear()
             snapshot = await coordinator.current()
             guard !terminating else { message = String(localized: "종료로 초기화가 중단됐습니다. 완료된 캐시 정리는 되돌리지 않습니다."); return }
-            stage = String(localized: "앱 전용 로그인 정보 삭제")
-            try secrets.removeAll()
-            stage = String(localized: "기본 설정 저장")
-            let fresh = ConnectionSettings()
-            try settingsStore.save(fresh)
-            settings = fresh; settingsCorrupt = false
+            stage = String(localized: "앱 전용 로그인 정보 삭제와 기본 설정 저장")
+            try await finishing { [self] in
+                try await secrets.removeAllDetached()
+                let fresh = ConnectionSettings()
+                try settingsStore.save(fresh)
+                settings = fresh; settingsCorrupt = false
+            }
             editorReveal = nil; localDraftID = nil; snapshotCleanupPending = false
             selectDefaultAccount(); applyAppearance()
             message = String(localized: "모든 앱 연결과 설정을 초기화했습니다. 원본 로그·CLI 로그인·서비스 승인 권한은 유지됩니다.")

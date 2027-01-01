@@ -34,7 +34,14 @@ final class FakeSecrets: SecretStore {
 
     private let state: OSAllocatedUnfairLock<State>
 
+    /// Entered while removals are held back, like an unanswered permission prompt.
+    private let gate = DispatchGroup()
+    private let waiting = OSAllocatedUnfairLock(initialState: 0)
+
     init(_ values: [String: String] = [:]) { state = OSAllocatedUnfairLock(initialState: State(values: values)) }
+
+    var waitingRemovals: Int { waiting.withLock { $0 } }
+    func holdRemovals() -> () -> Void { gate.enter(); return { self.gate.leave() } }
 
     func setSaveFailure(_ error: (any Error)?, for accountID: String) { state.withLock { $0.saveFailures[accountID] = error } }
     func setLoadFailure(_ error: (any Error)?, for accountID: String) { state.withLock { $0.loadFailures[accountID] = error } }
@@ -53,6 +60,7 @@ final class FakeSecrets: SecretStore {
         }
     }
     func remove(_ accountID: String) throws {
+        waiting.withLock { $0 += 1 }; gate.wait(); waiting.withLock { $0 -= 1 }
         try state.withLock {
             if let error = $0.removeFailures[accountID] { throw error }
             $0.values.removeValue(forKey: accountID)

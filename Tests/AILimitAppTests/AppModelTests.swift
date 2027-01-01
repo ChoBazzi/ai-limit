@@ -115,6 +115,27 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(connected)
     }
 
+    func testQuittingAndPreferenceChangesDuringADeletionKeepItWhole() async throws {
+        let root = try directory(); let secrets = FakeSecrets(["a": "session=1", "b": "session=2"])
+        let model = try model(root, [account(.cursor, "a"), account(.cursor, "b")], secrets: secrets, http: FakeHTTP { _ in HTTPResponse(status: 200, body: Self.cursorUsage) })
+        try await wait { model.snapshot.providers.count == 2 && model.snapshot.providers.allSatisfy { $0.status == .ready } }
+        let release = secrets.holdRemovals()
+        let deleting = Task { await model.disconnect("a") }
+        try await wait { secrets.waitingRemovals == 1 }
+        model.settings.theme = "dark"; model.persistPreferences()
+        XCTAssertEqual(try saved(root).map(\.id), ["b"], "A preference saved meanwhile must not bring the account back")
+        let quitting = Task { await model.prepareForTermination() }
+        try await wait { model.terminating }
+        XCTAssertNotNil(try secrets.load("a"))
+        release()
+        await quitting.value // The app exits here, whether or not the deletion has returned.
+        XCTAssertNil(try secrets.load("a")); XCTAssertEqual(try saved(root).map(\.id), ["b"])
+        XCTAssertEqual(try SettingsStore(directory: root).load().theme, "dark")
+        let snapshot = try SharedSnapshot.decode(Data(contentsOf: root.appendingPathComponent("snapshot-v1.json")))
+        XCTAssertEqual(snapshot.providers.map(\.connectionID), ["b"], "The saved display is cleaned before the app exits")
+        await deleting.value
+    }
+
     func testUnreadableSiblingDoesNotBlockLoginButUnreadableTargetDoes() async throws {
         let root = try directory(); let secrets = FakeSecrets(["b": "damaged"])
         secrets.setLoadFailure(Denied(), for: "a")
