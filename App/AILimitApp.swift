@@ -16,7 +16,11 @@ struct AILimitApp: App {
         } label: {
             let reading = model.menuReading
             HStack(spacing: 4) {
-                Image(systemName: reading.isUrgent ? "gauge.with.dots.needle.0percent" : "gauge.with.dots.needle.67percent").renderingMode(.template)
+                if let mark = reading.provider.flatMap({ ProviderIcon.menuBarImage($0, size: 16) }) {
+                    Image(nsImage: mark).renderingMode(.original)
+                } else {
+                    Image(systemName: "gauge.with.dots.needle.67percent").renderingMode(.template)
+                }
                 if let title = reading.title { Text(title).monospacedDigit() }
             }
             .accessibilityLabel(reading.summary.isEmpty ? "AI Limit" : "AI Limit, " + reading.summary)

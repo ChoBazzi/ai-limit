@@ -7,8 +7,8 @@ final class MenuBarReadingTests: XCTestCase {
     private func window(_ used: Double?, resetsIn hours: Double = 5, unlimited: Bool = false) -> QuotaWindow {
         QuotaWindow(id: "w", title: "주간 한도", usedPercent: used, unlimited: unlimited, resetsAt: now.addingTimeInterval(hours * 3600), resetPrecision: .exact)
     }
-    private func account(_ id: String, _ windows: [QuotaWindow], status: ConnectionStatus = .ready, age: TimeInterval = 60, balances: [BalanceMetric] = []) -> ProviderState {
-        ProviderState(provider: .cursor, status: status, lastSuccess: UsageSnapshot(provider: .cursor, windows: windows, balances: balances, source: .unofficialWeb, fetchedAt: now.addingTimeInterval(-age)), connectionID: id, accountName: id)
+    private func account(_ id: String, _ windows: [QuotaWindow], provider: ProviderID = .cursor, status: ConnectionStatus = .ready, age: TimeInterval = 60, balances: [BalanceMetric] = []) -> ProviderState {
+        ProviderState(provider: provider, status: status, lastSuccess: UsageSnapshot(provider: provider, windows: windows, balances: balances, source: .unofficialWeb, fetchedAt: now.addingTimeInterval(-age)), connectionID: id, accountName: id)
     }
     private func title(_ states: [ProviderState], pinned: String? = nil) -> String? {
         UsageFormat.menuBarReading(states, pinnedID: pinned, at: now).title
@@ -17,9 +17,20 @@ final class MenuBarReadingTests: XCTestCase {
     func testUnpinnedShowsLowestCurrentLimitAcrossAccounts() {
         let states = [account("a", [window(38)]), account("b", [window(20), window(93)]), account("c", [])]
         let reading = UsageFormat.menuBarReading(states, pinnedID: nil, at: now)
-        XCTAssertEqual(reading.title, "7%"); XCTAssertTrue(reading.isUrgent)
+        XCTAssertEqual(reading.title, "7%")
         XCTAssertTrue(reading.summary.contains("b"), "VoiceOver names the account")
         XCTAssertNil(title([])); XCTAssertNil(title([account("c", [])]))
+    }
+
+    func testLogoBelongsToTheAccountWhoseNumberIsShown() {
+        func provider(_ states: [ProviderState], pinned: String? = nil) -> ProviderID? { UsageFormat.menuBarReading(states, pinnedID: pinned, at: now).provider }
+        let states = [account("a", [window(38)], provider: .codex), account("b", [window(93)], provider: .claude),
+                      account("old", [window(99)], provider: .kiro, age: 901), account("free", [window(nil, unlimited: true)], provider: .copilot)]
+        XCTAssertEqual(provider(states), .claude)
+        XCTAssertEqual(provider(states, pinned: "a"), .codex)
+        XCTAssertEqual(provider(states, pinned: "old"), .kiro, "A pinned account keeps its logo beside the dash")
+        XCTAssertEqual(provider(states, pinned: "free"), .copilot)
+        XCTAssertNil(provider([])); XCTAssertNil(provider(states, pinned: "gone"))
     }
 
     func testOldOrAlreadyResetValuesNeverAppearAsCurrent() {

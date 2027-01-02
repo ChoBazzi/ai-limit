@@ -306,7 +306,8 @@ public struct MenuBarReading: Sendable, Equatable {
     /// Nil shows the icon only.
     public let title: String?
     public let summary: String
-    public let isUrgent: Bool
+    /// The service the title belongs to; nil when no account is shown.
+    public var provider: ProviderID?
 }
 
 public enum UsageFormat {
@@ -393,19 +394,19 @@ public enum UsageFormat {
         guard let pinnedID else {
             let lowest = states.lazy.filter(isCurrent).compactMap { state in limitingWindow(state, at: now).map { (state, $0) } }
                 .max { $0.1.usedPercent! < $1.1.usedPercent! }
-            guard let (state, window) = lowest else { return MenuBarReading(title: nil, summary: "", isUrgent: false) }
+            guard let (state, window) = lowest else { return MenuBarReading(title: nil, summary: "") }
             return menuBarReading(state, window: window)
         }
-        guard let state = states.first(where: { $0.connectionID == pinnedID }) else { return MenuBarReading(title: "—", summary: "", isUrgent: false) }
+        guard let state = states.first(where: { $0.connectionID == pinnedID }) else { return MenuBarReading(title: "—", summary: "") }
         if isCurrent(state) {
             if let window = limitingWindow(state, at: now) { return menuBarReading(state, window: window) }
             if let window = state.lastSuccess?.windows.first(where: \.unlimited) {
-                return MenuBarReading(title: compactQuota(window), summary: state.displayTitle + " · " + window.title + " " + compactQuota(window), isUrgent: false)
+                return MenuBarReading(title: compactQuota(window), summary: state.displayTitle + " · " + window.title + " " + compactQuota(window), provider: state.provider)
             }
         }
         // Balances are not shown: some report what was spent, which reads as what is left.
         let reason = observationIssue(state, at: now) ?? (state.lastSuccess == nil ? connectionStatusPresentation(state.status).label : String(localized: "남은 비율 알 수 없음"))
-        return MenuBarReading(title: "—", summary: state.displayTitle + " · " + reason, isUrgent: false)
+        return MenuBarReading(title: "—", summary: state.displayTitle + " · " + reason, provider: state.provider)
     }
     private static func menuBarReading(_ state: ProviderState, window: QuotaWindow) -> MenuBarReading {
         let remaining = remainingPercent(window) ?? 0
@@ -413,7 +414,7 @@ public enum UsageFormat {
         let title = remaining > 0 && remaining < 1 ? "<1%" : "\(Int(remaining))%"
         return MenuBarReading(title: title,
                               summary: state.displayTitle + " · " + window.title + " " + compactQuota(window) + (quotaWarning(window).map { " · " + $0 } ?? ""),
-                              isUrgent: quotaWarning(window) != nil)
+                              provider: state.provider)
     }
     /// The number inside `compactQuota`, for emphasis.
     public static func remainingText(_ window: QuotaWindow) -> String? {
