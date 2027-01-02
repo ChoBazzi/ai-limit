@@ -81,8 +81,6 @@ struct UsageWidgetView: View {
         }
     }
     private func row(_ state: ProviderState, layout: Layout, overflow: Int) -> some View {
-        let rgb = state.provider.accentRGB
-        let accent = Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
         let usage = state.lastSuccess
         let issue = UsageFormat.observationIssue(state, at: entry.date)
         let historical = issue != nil
@@ -90,11 +88,16 @@ struct UsageWidgetView: View {
         let status = UsageFormat.connectionStatusPresentation(state.status)
         let needsAttention = [.needsAuthentication, .failed, .unavailable].contains(state.status)
         return VStack(alignment: .leading, spacing: layout.spacing) {
-            HStack(spacing: 3) {
-                Image(systemName: state.provider.symbolName).foregroundStyle(accent).accessibilityHidden(true)
-                Text(state.accountName).lineLimit(1).truncationMode(.middle).layoutPriority(1)
-                    .privacySensitive().help(privacyRedacted ? state.provider.title : state.displayTitle)
-                if layout.wide { Text(state.provider.title).fontWeight(.regular).foregroundStyle(subdued).lineLimit(1) }
+            HStack(spacing: 4) {
+                ProviderIcon(state.provider, size: layout.size + 3)
+                let name = Text(state.accountName).lineLimit(1).truncationMode(.middle).privacySensitive()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        name
+                        Text(state.provider.title).fontWeight(.regular).foregroundStyle(subdued).lineLimit(1)
+                    }
+                    name
+                }.layoutPriority(1).help(privacyRedacted ? state.provider.title : state.displayTitle)
                 Spacer(minLength: 0)
                 if overflow > 0 {
                     Text(verbatim: "+\(overflow.formatted())").font(.system(size: 10)).foregroundStyle(subdued).fixedSize()

@@ -31,10 +31,8 @@ struct ProviderMark: View {
     let provider: ProviderID
     var size: CGFloat = 36
     var body: some View {
-        Image(systemName: provider.symbolName).font(.system(size: size * 0.44, weight: .semibold))
-            .foregroundStyle(provider.accent).frame(width: size, height: size)
-            .background(provider.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: size * 0.28))
-            .accessibilityHidden(true)
+        ProviderIcon(provider, size: size * 0.6).frame(width: size, height: size)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: size * 0.28))
     }
 }
 
