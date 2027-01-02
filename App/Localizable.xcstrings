@@ -639,6 +639,22 @@
         }
       }
     },
+    "1분마다 다른 계정 표시" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch accounts every minute"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1분마다 다른 계정 표시"
+          }
+        }
+      }
+    },
     "24시간" : {
       "localizations" : {
         "en" : {

@@ -51,6 +51,7 @@ struct UsageWidgetView: View {
     }
     var body: some View {
         let providers = entry.providers
+        let visible = entry.rotates ? UsageFormat.rotating(providers, size: maximum, at: entry.date) : Array(providers.prefix(maximum))
         let layouts = layouts(for: providers.count)
         let inset: CGFloat = layouts[0].detailed ? 8 : 6
         VStack(alignment: .leading, spacing: family == .systemMedium ? 0 : 2) {
@@ -62,19 +63,18 @@ struct UsageWidgetView: View {
                 Spacer()
             } else {
                 ViewThatFits(in: .vertical) {
-                    ForEach(layouts.indices, id: \.self) { accounts(providers, layout: layouts[$0]) }
+                    ForEach(layouts.indices, id: \.self) { accounts(visible, overflow: providers.count - visible.count, layout: layouts[$0]) }
                 }
                 Spacer(minLength: 0)
             }
         }.padding(.horizontal, inset)
             .padding(.vertical, family == .systemMedium && !layouts[0].detailed ? 2 : inset)
-            .widgetURL(providers.first?.deepLink ?? URL(string: "ailimit://settings"))
+            .widgetURL(visible.first?.deepLink ?? URL(string: "ailimit://settings"))
     }
-    private func accounts(_ providers: [ProviderState], layout: Layout) -> some View {
-        let overflow = max(0, providers.count - maximum)
+    private func accounts(_ providers: [ProviderState], overflow: Int, layout: Layout) -> some View {
         let overflowID = overflow > 0 ? providers[layout.columns - 1].id : nil
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: layout.columns), alignment: .leading, spacing: layout.detailed ? 6 : family == .systemMedium ? 1 : 2) {
-            ForEach(providers.prefix(maximum)) { state in
+            ForEach(providers) { state in
                 Link(destination: state.deepLink) { row(state, layout: layout, overflow: state.id == overflowID ? overflow : 0) }
                     .buttonStyle(.plain)
             }

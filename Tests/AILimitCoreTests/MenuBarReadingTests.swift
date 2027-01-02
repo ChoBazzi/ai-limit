@@ -65,6 +65,17 @@ final class MenuBarReadingTests: XCTestCase {
         XCTAssertEqual(order([account("a", [window(10)]), account("old", [window(100)], age: 5000)]), ["old", "a"], "A weekly limit stays used up until its reset")
     }
 
+    func testRotationShowsEveryAccountAndAlwaysFillsTheWidget() {
+        let states = (0..<9).map { account("\($0)", []) }
+        func shown(_ count: Int, _ size: Int, minute: Int, second: Double = 0) -> [String] {
+            UsageFormat.rotating(Array(states.prefix(count)), size: size, at: Date(timeIntervalSince1970: Double(minute * 60) + second)).map(\.id)
+        }
+        XCTAssertEqual((0..<4).map { shown(9, 4, minute: $0) }, [["0", "1", "2", "3"], ["4", "5", "6", "7"], ["8", "0", "1", "2"], ["0", "1", "2", "3"]])
+        XCTAssertEqual(shown(9, 4, minute: 1, second: 59.9), shown(9, 4, minute: 1), "A reload within the minute keeps the same accounts")
+        XCTAssertEqual(Set((100..<109).flatMap { shown(9, 1, minute: $0) }).count, 9)
+        XCTAssertEqual(shown(4, 4, minute: 7), ["0", "1", "2", "3"]); XCTAssertEqual(shown(0, 4, minute: 7), [])
+    }
+
     func testVisibleStatusIsNotRepeatedAsAnIssue() {
         for status in [ConnectionStatus.needsAuthentication, .failed, .unavailable, .disconnected] {
             XCTAssertNil(UsageFormat.agingIssue(account("a", [window(10)], status: status, age: 5000), at: now))

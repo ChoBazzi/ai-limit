@@ -378,6 +378,14 @@ public enum UsageFormat {
         }
         return usedUp + low + rest
     }
+    /// The accounts a widget with room for `size` shows in this minute. Counting from the clock
+    /// keeps the turn across timeline reloads; the last turn fills up from the front.
+    public static func rotating(_ states: [ProviderState], size: Int, at date: Date) -> [ProviderState] {
+        guard size > 0, states.count > size else { return states }
+        let turns = (states.count + size - 1) / size
+        let start = Int(date.timeIntervalSince1970 / 60) % turns * size
+        return (0..<size).map { states[(start + $0) % states.count] }
+    }
     /// The pinned account, or without one the account with the least left.
     public static func menuBarReading(_ states: [ProviderState], pinnedID: String?, at now: Date) -> MenuBarReading {
         // Age only: one limit that has reset must not hide another that still applies.

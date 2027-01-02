@@ -26,4 +26,5 @@ struct ProviderSelectionIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "AI 사용량"
     static let description = IntentDescription("선택하지 않으면 연결된 계정을 기본 순서로 표시합니다.")
     @Parameter(title: "계정", default: []) var providers: [ProviderEntity]
+    @Parameter(title: "1분마다 다른 계정 표시", default: true) var rotates: Bool
 }
