@@ -461,7 +461,7 @@ private struct ConnectionEditor: View {
         case .kiro: String(localized: "AWS Builder ID 기기 인증으로 로그인하고 Kiro 크레딧·한도·보너스·리셋을 조회합니다. kiro-cli 설치나 개발자 앱 등록은 필요하지 않습니다. Google/GitHub 소셜 전용 계정은 이 Builder ID 연결과 별개입니다.")
         case .cursor: String(localized: "Cursor 브라우저 로그인 승인을 받아 현재 청구 기간의 포함 사용량·한도·사용률을 직접 조회합니다. Cursor 에디터 설치나 Cookie 복사가 필요하지 않습니다.")
         case .grok: String(localized: "xAI 기기 인증으로 로그인하고 Grok Build / 통합 크레딧 사용률·기간·제공된 추가 사용금액을 조회합니다. Grok CLI 설치는 필요하지 않습니다. 모든 Grok 웹 채팅·모델별 메시지 제한과 같지는 않습니다.")
-        case .windsurf: String(localized: "Devin 브라우저 로그인 후 같은 세션으로 Codeium 계열 일간·주간 잔여율을 조회합니다. Windsurf 설치가 필요하지 않습니다. 기존 Windsurf 계정의 이전·조직 상태에 따라 이 인증 경로를 사용할 수 없으며, Devin 클라우드 작업 잔액 조회가 아닙니다.")
+        case .windsurf: String(localized: "Devin 브라우저 로그인 후 같은 세션으로 Codeium 계열 일간·주간 잔여율을 조회합니다. Devin Desktop(이전 Windsurf)을 설치할 필요는 없습니다. 기존 Windsurf 계정의 이전·조직 상태에 따라 이 인증 경로를 사용할 수 없으며, Devin 클라우드 작업 잔액 조회가 아닙니다.")
         case .perplexity: String(localized: "AI Limit의 격리된 웹 창에서 직접 로그인하여 크레딧 잔액·사용액·갱신일을 조회합니다. OAuth가 아닌 웹 세션 인증입니다. Google/Apple의 내장 브라우저 제한, 기업 SSO 또는 Cloudflare로 연결이 거부될 수 있습니다. 크레딧은 검색 횟수·토큰과 다릅니다.")
         }
     }

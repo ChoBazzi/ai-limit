@@ -1295,18 +1295,18 @@
         }
       }
     },
-    "Devin 브라우저 로그인 후 같은 세션으로 Codeium 계열 일간·주간 잔여율을 조회합니다. Windsurf 설치가 필요하지 않습니다. 기존 Windsurf 계정의 이전·조직 상태에 따라 이 인증 경로를 사용할 수 없으며, Devin 클라우드 작업 잔액 조회가 아닙니다." : {
+    "Devin 브라우저 로그인 후 같은 세션으로 Codeium 계열 일간·주간 잔여율을 조회합니다. Devin Desktop(이전 Windsurf)을 설치할 필요는 없습니다. 기존 Windsurf 계정의 이전·조직 상태에 따라 이 인증 경로를 사용할 수 없으며, Devin 클라우드 작업 잔액 조회가 아닙니다." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sign in to Devin in your browser to use the same session to check the percentage left on daily and weekly Codeium limits. You don’t need to install Windsurf. This sign-in method may be unavailable depending on your Windsurf account’s migration or organization status. It does not check the balance for Devin cloud tasks."
+            "value" : "Sign in to Devin in your browser to use the same session to check the percentage left on daily and weekly Codeium limits. You don’t need to install Devin Desktop (formerly Windsurf). This sign-in method may be unavailable depending on your Windsurf account’s migration or organization status. It does not check the balance for Devin cloud tasks."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Devin 브라우저 로그인 후 같은 세션으로 Codeium 계열 일간·주간 잔여율을 조회합니다. Windsurf 설치가 필요하지 않습니다. 기존 Windsurf 계정의 이전·조직 상태에 따라 이 인증 경로를 사용할 수 없으며, Devin 클라우드 작업 잔액 조회가 아닙니다."
+            "value" : "Devin 브라우저 로그인 후 같은 세션으로 Codeium 계열 일간·주간 잔여율을 조회합니다. Devin Desktop(이전 Windsurf)을 설치할 필요는 없습니다. 기존 Windsurf 계정의 이전·조직 상태에 따라 이 인증 경로를 사용할 수 없으며, Devin 클라우드 작업 잔액 조회가 아닙니다."
           }
         }
       }

@@ -9,7 +9,7 @@ macOS 14 이상에서 개인 AI 구독과 코딩 도구의 **보고된 사용량
 
 **현재 검증 범위:** 9개 공급자의 합성 계약 fixture, 상태/보안/로컬 기록 회귀 테스트, unsigned 앱·확장 빌드, 실제 macOS 메뉴/설정 앱 실행을 검증했습니다. **Antigravity만 실제 `agy` 1.6.4 로그인으로 조회를 확인**했고 나머지 공급자의 실계정은 미검증입니다. Apple Team 서명을 사용한 실제 App Group 공유·WidgetKit 갤러리 등록은 미검증입니다.
 
-**외부 앱 없는 직접 로그인:** Codex·Claude·Cursor·Copilot·Windsurf·Grok·Kiro의 자체 인증→사용량 조회 경로와 Perplexity의 앱 소유 웹 세션 연결을 구현했습니다. **Antigravity는 예외로 공식 CLI `agy`로만 조회합니다.** 나머지 서비스에는 공급자 CLI/에디터 설치, 다른 앱의 로그인 파일, 사용자의 GitHub App 등록이 필요하지 않습니다. 공개 네이티브 클라이언트와 내부 API를 사용하는 **비공식 연동**이며, 구현 존재·업체 정책·실계정 성공은 별개입니다.
+**외부 앱 없는 직접 로그인:** Codex·Claude·Cursor·Copilot·Devin(이전 Windsurf)·Grok·Kiro의 자체 인증→사용량 조회 경로와 Perplexity의 앱 소유 웹 세션 연결을 구현했습니다. **Antigravity는 예외로 공식 CLI `agy`로만 조회합니다.** 나머지 서비스에는 공급자 CLI/에디터 설치, 다른 앱의 로그인 파일, 사용자의 GitHub App 등록이 필요하지 않습니다. 공개 네이티브 클라이언트와 내부 API를 사용하는 **비공식 연동**이며, 구현 존재·업체 정책·실계정 성공은 별개입니다.
 
 ## 빌드와 실행
 
@@ -130,7 +130,7 @@ bash scripts/build-release.sh <Team ID> "ai-limit-notary"
 | Antigravity | 공식 CLI `agy usage --json`, 직접 로그인 없음 | 모델 그룹별 5시간·주간 한도의 잔여율·리셋 |
 | Cursor | 브라우저 PKCE 승인 + token polling | 현재 청구 기간 포함 사용량·USD 한도·pool 사용률 |
 | GitHub Copilot | Device OAuth, 개발자 앱 등록 불필요 | 내부 quota API의 플랜·잔여 한도·제공된 크레딧·리셋 |
-| Windsurf | Devin 브라우저 PKCE, 계정 호환성 조건부 | Codeium seat의 일간·주간 잔여율·리셋·플랜 |
+| Devin(이전 Windsurf) | Devin 브라우저 PKCE, 계정 호환성 조건부 | Codeium seat의 일간·주간 잔여율·리셋·플랜 |
 | Perplexity | 앱 전용 임시 WKWebView 웹 세션, **OAuth 아님** | 크레딧 금액 잔액·당기 사용·구매·grant·갱신일 |
 | Grok | xAI Device OAuth | Build/통합 크레딧 사용률·기간·제공된 추가 사용 USD 금액 |
 | Kiro | AWS Builder ID Device Flow | 실제 월간·무료 체험·보너스 크레딧·리셋 |
@@ -186,7 +186,7 @@ CLI 모드는 선택한 도구의 현재 로그인 저장소를 사용합니다.
 ### 인증 수명과 보안 경계
 
 - PKCE S256, 암호학적 난수 state/verifier, loopback의 정확한 host/port/path/state와 단일 code를 검증합니다. listener는 **127.0.0.1**에만 bind하며 제한 시간·취소·잘못된 callback·점유된 포트를 처리합니다. 브라우저를 열기 전에 listener가 준비됩니다.
-- callback: Codex `http://localhost:1455/auth/callback`, Claude `http://localhost:53692/callback`, Windsurf `http://127.0.0.1:57891/callback`. Cursor는 callback listener 대신 공급자의 승인 polling을 사용합니다.
+- callback: Codex `http://localhost:1455/auth/callback`, Claude `http://localhost:53692/callback`, Devin `http://127.0.0.1:57891/callback`. Cursor는 callback listener 대신 공급자의 승인 polling을 사용합니다.
 - Device Flow는 서버 lifetime 내에서 pending/slow_down을 처리하며 무기한 기다리지 않습니다. 기기 코드와 callback code는 설정·snapshot에 저장하지 않습니다.
 - access/refresh 토큰·반환된 만료·계정/project/클라이언트 등록 정보는 앱 전용 Keychain 레코드에만 보관합니다. provider binding을 검증하고, 알려진 만료 120초 전부터 갱신합니다. 회전된 refresh는 quota 조회 전에 저장해 quota 실패로 잃지 않습니다.
 - refresh가 없는 웹/Devin 세션은 실제 알려진 만료에서 재로그인합니다. 알 수 없는 수명을 임의 30일·영구 토큰으로 만들지 않습니다. Copilot의 실제 비만료 토큰은 허용합니다.
@@ -206,7 +206,7 @@ CLI 모드는 선택한 도구의 현재 로그인 저장소를 사용합니다.
 | Kiro | [Quotio 자체 인증](https://github.com/nguyenphutrong/quotio/blob/e0ad2858e8cf25240f7736c955491004288dc12c/Packages/QuotioCore/Sources/QuotioInfrastructure/Accounts/MonitorOAuthAuthorizer.swift), [현재 management client](https://github.com/hj01857655/kiro-account-manager/blob/4c3a8d959514c27d1d092b22cd9a4695fb812dee/src-tauri/src/clients/kiro_client.rs) | Builder ID / us-east-1 경로. 소셜 전용·기업 IdC 계정 지원으로 확대하지 않음. 실제 받은 profile ARN만 사용 |
 | Cursor | [pi-cursor PKCE](https://github.com/Rahularya01/pi-cursor/blob/7a2ab5e43911b173320bfe06b6ea0cd0ad7a6f76/src/auth/oauth.ts), [동일 토큰 quota](https://github.com/Rahularya01/pi-cursor/blob/7a2ab5e43911b173320bfe06b6ea0cd0ad7a6f76/src/usage.ts) | 표준 Device Flow로 부르지 않음. 미제공 플랜/사용률을 Pro/0%로 추정하지 않음 |
 | Grok | [xAI 공식 인증](https://github.com/xai-org/grok-build/tree/f0e3be1100ef5252488e3be8bb0e91cf68d8c305/crates/codegen/xai-grok-login/src), [동일 토큰 billing·USD cents](https://github.com/xai-org/grok-build/blob/f0e3be1100ef5252488e3be8bb0e91cf68d8c305/crates/codegen/xai-grok-shell/src/extensions/billing.rs) | Build/통합 크레딧이며 모든 Grok 웹 메시지 제한은 아님. 공식 client의 권한은 read-only가 아님 |
-| Windsurf | [Devin PKCE](https://github.com/router-for-me/CLIProxyAPI/blob/acdace936fa7df2905500c7f5e0a97d683138dea/sdk/auth/devin.go), [동일 session→seat quota](https://github.com/router-for-me/CLIProxyAPI/blob/acdace936fa7df2905500c7f5e0a97d683138dea/internal/auth/devin/record.go) | 모든 기존 Windsurf 계정 호환성 미확인. 조직/이전 상태에 따라 거부될 수 있음. Devin 클라우드 작업 잔액 아님 |
+| Devin(이전 Windsurf) | [Devin PKCE](https://github.com/router-for-me/CLIProxyAPI/blob/acdace936fa7df2905500c7f5e0a97d683138dea/sdk/auth/devin.go), [동일 session→seat quota](https://github.com/router-for-me/CLIProxyAPI/blob/acdace936fa7df2905500c7f5e0a97d683138dea/internal/auth/devin/record.go) | 모든 기존 Windsurf 계정 호환성 미확인. 조직/이전 상태에 따라 거부될 수 있음. Devin 클라우드 작업 잔액 아님 |
 | Perplexity | [자체 웹 로그인과 session](https://github.com/can1357/oh-my-pi/blob/cbe9bc206d07c4395ff465623e229d279d0dd437/packages/ai/src/registry/oauth/perplexity.ts), [credit consumer](https://github.com/steipete/CodexBar/blob/22fbf3559024c9106e3f59847f86e490cafce87b/Sources/CodexBarCore/Resources/Plugins/perplexity.js) | 두 경로를 앱에 연결했으나 실계정 미검증. 내장 브라우저 SSO·Cloudflare·별도 HTTP session 제약. credit ≠ Pro 검색 횟수 |
 
 Gemini 웹에는 [쿠키 기반 quota RPC](https://github.com/HanaokaYuzu/Gemini-API/blob/8c5b1dcbf54ecf093551cc20bd25cef438190ba8/src/gemini_webapi/client.py#L824-L911)가 있으므로 “기술적으로 자동 조회 불가능”이라고 단정하지 않습니다. 현재 앱의 지원 범위에는 추가하지 않았습니다. [개인용 Gemini CLI/Code Assist 종료](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals)는 Gemini 웹의 종료나 기업용 계정의 일괄 종료와 다릅니다.
@@ -218,7 +218,7 @@ Gemini 웹에는 [쿠키 기반 quota RPC](https://github.com/HanaokaYuzu/Gemini
 - Claude: 수동 `sessionKey`는 OAuth 토큰과 다른 인증입니다. 이 필드에는 API 키/Claude Code OAuth를 받지 않고, 여러 조직을 임의 선택하지 않습니다. 이 경로도 Anthropic의 타사 세션 중개 허가를 의미하지 않습니다.
 - Cursor: 본인 usage-summary 요청의 Cookie header를 입력합니다.
 - Perplexity: 허용된 authjs/next-auth session family의 Cookie를 입력합니다. `.0`, `.1` 등 조각은 0부터 빠짐없이 포함해야 합니다. 여러 family 중 첫 완전한 family만 전송합니다.
-- Windsurf: 본인의 Application/Storage에서 `devin_session_token`, `devin_auth1_token`, `devin_account_id`, `devin_primary_org_id`를 직접 복사해 **정확히 이 네 필드**의 JSON을 입력합니다. 여러 줄 입력은 **입력 내용 보기**를 켜서 사용할 수 있습니다.
+- Devin(이전 Windsurf): 본인의 Application/Storage에서 `devin_session_token`, `devin_auth1_token`, `devin_account_id`, `devin_primary_org_id`를 직접 복사해 **정확히 이 네 필드**의 JSON을 입력합니다. 여러 줄 입력은 **입력 내용 보기**를 켜서 사용할 수 있습니다.
 - Grok: 본인의 `grok login`이 생성한 `~/.grok/auth.json`에서 `https://auth.x.ai::<client-id>` 항목의 **key bearer 값만** 직접 가져옵니다. 파일 전체·refresh_token·`xai-` API 키·Cookie는 입력하지 마세요. 앱은 이 파일을 읽거나 갱신하지 않습니다.
 
 세션은 읽기보다 넓은 계정 권한을 가질 수 있습니다. 만료되면 사용자가 새 값을 입력해야 합니다. 연결 테스트가 실패하면 기존 연결과 Keychain 값은 교체하지 않습니다. 서비스 변경/접속 제한 시 해당 계정만 실패 상태가 됩니다. Grok가 기간만 제공하면 사용률을 만들어 내지 않고 서비스 확인/재연결 안내를 표시합니다.

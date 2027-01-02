@@ -3,7 +3,7 @@ import Foundation
 public enum ProviderID: String, Codable, CaseIterable, Sendable, Identifiable {
     case codex, claude, antigravity, cursor, copilot, windsurf, perplexity, grok, kiro
     public var id: String { rawValue }
-    public var title: String { switch self { case .codex: "Codex"; case .claude: "Claude"; case .antigravity: "Antigravity"; case .cursor: "Cursor"; case .copilot: "GitHub Copilot"; case .windsurf: "Windsurf"; case .perplexity: "Perplexity"; case .grok: "Grok"; case .kiro: "Kiro" } }
+    public var title: String { switch self { case .codex: "Codex"; case .claude: "Claude"; case .antigravity: "Antigravity"; case .cursor: "Cursor"; case .copilot: "GitHub Copilot"; case .windsurf: "Devin"; case .perplexity: "Perplexity"; case .grok: "Grok"; case .kiro: "Kiro" } }
     public var symbolName: String {
         switch self {
         case .codex: "terminal"
